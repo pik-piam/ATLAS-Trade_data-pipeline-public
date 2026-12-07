@@ -1,0 +1,28 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  lint-and-test:
+    # The project's pixi environment only resolves for win-64 (see pyproject.toml
+    # [tool.pixi.workspace].platforms) - match that here rather than ubuntu-latest.
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: prefix-dev/setup-pixi@v0.8.1
+        with:
+          environments: dev
+
+      - name: black --check
+        run: pixi run -e dev python -m black --check src/ scripts/ config/ tests/
+
+      - name: flake8
+        run: pixi run -e dev python -m flake8 src/ scripts/ config/ tests/
+
+      - name: pytest
+        run: pixi run -e dev python -m pytest tests/ -v

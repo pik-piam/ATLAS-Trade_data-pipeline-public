@@ -1,0 +1,66 @@
+site_name: ATLAS-Trade Data Pipeline
+site_description: Data processing pipeline for the ATLAS-Trade global steel trade model
+repo_url: https://github.com/pik-piam/ATLAS-Trade/
+repo_name: pik-piam/ATLAS-Trade
+
+docs_dir: docs
+
+theme:
+  name: material
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: indigo
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: indigo
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.top
+    - content.code.copy
+    - toc.integrate
+
+nav:
+  - Home: index.md
+  - Installation: installation.md
+  - Data Sources: data_sources.md
+  - Snakemake Workflow: workflow.md
+  - Code Structure: code_structure.md
+  - Data Structure: data_structure.md
+  - Outputs: outputs.md
+  - API Reference: api_reference.md
+  - Archive:
+      - Legacy Snakemake Guide: archive/snakemake_guide.md
+      - Legacy Quick Reference: archive/snakemake_quick_ref.md
+
+plugins:
+  - search
+  - mkdocstrings:
+      handlers:
+        python:
+          paths: [src]
+          options:
+            show_source: true
+            show_root_heading: true
+            docstring_style: numpy
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.highlight
+  - pymdownx.inlinehilite
