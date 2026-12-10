@@ -15,12 +15,8 @@ fitted curves of the same file in FLAT_LADDER_K_SCENARIO's "baseline" year, and 
 set so the curve's mean price over [0, x_max] equals the ladder's single price. Every other curve
 without an eligible fit is dropped (no selected-fit row).
 
-This is an independent script from A_11b_steel_iq_supply_curves.py, which stays exactly as it is
-today (WorldSteel/A_4-anchored, 3 free models, no selection) since its output is already
-live-wired into the ATLAS-Trade GAMS solver's "steel_iq" grey-supply source. This script instead
-reads A_11a's merged Steel-iq CSV directly and applies a different, zero-anchored methodology
-(no WorldSteel/A_4 quantity stretch) validated in `helper/steel_iq_zero_anchor_2026/` -- see that
-directory's README for the full derivation and a comparison against the two real scenarios.
+This script reads A_11a's merged Steel-iq CSV directly and applies a zero-anchored methodology
+(no WorldSteel/A_4 quantity stretch).
 
 Two outputs per (region_type, route_group):
 - `fit_summary`: all 8 candidates x every curve (comparison table, mirrors A_10a's fit_summary
@@ -50,8 +46,11 @@ always fixes their curve's endpoint regardless of which denominator was used alo
 
 Config `steel_iq.projection.quantity_basis: steel_iq_capacity` replaces those REMIND production
 targets with Steel-iq CAPACITY targets (`build_capacity_plan`, extra CLI inputs required):
-- baseline: each scenario's own Steel-iq capacity per route, the region total floored at its max
-  WorldSteel (A_4) production over `capacity_basis.worldsteel_floor_years` (routes scaled alike);
+- baseline: each scenario's own Steel-iq capacity per route, corrected per
+  `capacity_basis.baseline_adjustment`: "country_reconciliation" (default) scales every plant row
+  (all scenarios, incl. the MIC3 base rows) by its country's A_11e plant factor before the ladders
+  are built (`--capacity-reconciliation`); "worldsteel_floor" (old) raises the region total to its
+  max WorldSteel (A_4) production over `worldsteel_floor_years` (routes scaled alike); "none";
 - combined: baseline total x A_5d non_dri_steel_demand_mt(year) / A_5d(BASELINE_YEAR);
 - total (A_11d-only target group, `combined` plants): the combined target x REMIND's raw (A_5b)
   raw_steel_demand_mt / non_dri_steel_demand_mt of that year (>= 1), i.e. the GEM-capped combined
@@ -78,7 +77,18 @@ Regions without shifted plants are copied from baseline_2026, so each track cove
 Flat ladders stay flat under a parallel shift and get the same synthetic exp curve (k from
 baseline_2026) as the unshifted scenarios.
 
-With `steel_iq.projection.combined_from_parts` (`--combined-from-parts`), the `combined` curves are
+`steel_iq.projection.combined_method` picks how the `combined` curves are built:
+
+- "merged_ladder" (default, `--merged-ladder`): the combined plant-ladder fit is run first, then
+  every (scenario, region, year) with both a fossil_unabated and a scrap_eaf selected fit is
+  replaced by a free refit of the merged plant ladder -- each part's (A_11e-scaled) ladder
+  stretched to its own A_11d max, pooled by price (`fit_source="merged_ladder"`). The combined max
+  is then fossil + scrap max. Curves with only one route in a region and MIC3 tracks keep the
+  plant-ladder fit.
+- "plant_ladder": the combined plant ladder fitted with its own quantity target.
+- "sum_of_fits" (old `combined_from_parts: true`): see below.
+
+With "sum_of_fits" (`--combined-from-parts`), the `combined` curves are
 not fitted from the combined plant ladder: for every (scenario, region, year) the selected
 fossil_unabated and scrap_eaf curves are summed horizontally (supply at a price = sum of the parts'
 supplies), sampled at N_SUM_POINTS quantities and refitted through the same selection
@@ -89,14 +99,14 @@ refit can still lie above a part, mostly near Mt=0 -- see the [SUM] log line. Th
 target and MIC3 cost shift are unused; MIC3 tracks follow from the parts' tracks.
 
 Column naming for `linear_*`/`exp_*`/`power_*`/`anchor_cost_EUR_p_t` matches
-ATLAS-Trade/src/supply_curves.py's curve registry field names exactly, so this file is
+ATLAS-Trade-public/src/supply_curves.py's curve registry field names exactly, so this file is
 drop-in-ready whenever the sibling ATLAS-Trade repo is wired up to consume it (not done in this
 change -- see the plan this was implemented from). `anchor_cost_EUR_p_t` is the power model's own
 fitted "price at Mt=0" (== y0 for power_anchored, a free parameter for power_free, NaN for every
 other model) -- not to be confused with `min_cost_eur_per_t`, which is the curve's own observed
 cheapest price (y0) and is always populated regardless of which model was selected.
 
-Uses Approach B: loads config.yaml directly in the script, matching A_9b/A_10a/A_11b.
+Uses Approach B: loads config.yaml directly in the script, matching A_10a.
 """
 
 from __future__ import annotations
@@ -122,6 +132,10 @@ from src.pre_processing.A_11_steel_iq_utils_curve_fitting import (  # noqa: E402
     fit_all,
     is_valid,
     select_best_fit,
+)
+from src.pre_processing.A_11e_steel_iq_capacity_reconciliation import (  # noqa: E402
+    apply_plant_factors,
+    load_plant_factors,
 )
 
 # Load config directly (Approach B)
@@ -161,6 +175,13 @@ if QUANTITY_BASIS not in QUANTITY_BASES:
         f"steel_iq.projection.quantity_basis must be one of {QUANTITY_BASES}, got {QUANTITY_BASIS!r}"
     )
 CAPACITY_CONFIG: dict = PROJECTION_CONFIG.get("capacity_basis", {})
+BASELINE_ADJUSTMENTS = ("country_reconciliation", "worldsteel_floor", "none")
+BASELINE_ADJUSTMENT: str = CAPACITY_CONFIG.get("baseline_adjustment", "worldsteel_floor")
+if BASELINE_ADJUSTMENT not in BASELINE_ADJUSTMENTS:
+    raise ValueError(
+        f"steel_iq.projection.capacity_basis.baseline_adjustment must be one of "
+        f"{BASELINE_ADJUSTMENTS}, got {BASELINE_ADJUSTMENT!r}"
+    )
 # A_11d-only route groups -> the A_11a route group whose plants they reuse (config
 # steel_iq.projection.target_groups). They differ from it only in their quantity target.
 TARGET_GROUPS: dict[str, str] = dict(PROJECTION_CONFIG.get("target_groups", {}) or {})
@@ -181,7 +202,7 @@ _SIGMA_MODELS = {"sigma_free", "sigma_anchored"}
 
 def _param_columns(fit_model: str, params: dict) -> dict:
     """Map a fitted model's internal params to the wide, sparse-by-model output columns (named
-    to match ATLAS-Trade/src/supply_curves.py's registry fields for exp/power/linear)."""
+    to match ATLAS-Trade-public/src/supply_curves.py's registry fields for exp/power/linear)."""
     cols = {
         "linear_intercept_eur_per_t": np.nan,
         "linear_slope_eur_per_t_per_Mt": np.nan,
@@ -360,7 +381,7 @@ def flat_ladder_rate(selected: pd.DataFrame) -> float:
     """k for this file's flat-ladder curves: median ln(y(x_max)/y(0)) over the fitted curves of
     FLAT_LADDER_K_SCENARIO's "baseline" year."""
     ref = selected[
-        selected["fit_source"].isin([FIT_SOURCE_FITTED, FIT_SOURCE_SUM])
+        selected["fit_source"].isin([FIT_SOURCE_FITTED, FIT_SOURCE_SUM, FIT_SOURCE_MERGED])
         & (selected["scenario"] == FLAT_LADDER_K_SCENARIO)
         & (selected["year"] == "baseline")
     ]
@@ -561,6 +582,131 @@ def derive_combined_from_parts(
     return fit_rows, selected_rows
 
 
+# --- combined = refit of the merged fossil_unabated + scrap_eaf plant ladders --------------------
+FIT_SOURCE_MERGED = "merged_ladder"
+
+
+def merged_ladder_points(
+    ladders: list[pd.DataFrame], targets: list[float]
+) -> tuple[np.ndarray, np.ndarray]:
+    """(x, y) of the merged plant ladder: each part's ladder (sorted by price, cumulative supply
+    `steel_iq_cumulative_supply_Mt`) is stretched to its own target max (its selected fit's
+    max_supply_Mt for that scenario/region/year), the plant steps of both parts are pooled by
+    price, and the cumulative supply is taken over the pooled steps. x starts at 0 with the
+    cheapest price."""
+    steps = []
+    for lad, target in zip(ladders, targets):
+        x = lad["steel_iq_cumulative_supply_Mt"].to_numpy(dtype=float)
+        steps.append(
+            pd.DataFrame(
+                {
+                    "p": lad["total_cost_eur_per_t"].to_numpy(dtype=float),
+                    "w": np.diff(x, prepend=0.0) * (float(target) / float(x.max())),
+                }
+            )
+        )
+    s = pd.concat(steps).groupby("p", as_index=False)["w"].sum().sort_values("p")
+    s = s[s["w"] > 0]
+    x = np.concatenate([[0.0], s["w"].cumsum().to_numpy()])
+    y = np.concatenate([[s["p"].iloc[0]], s["p"].to_numpy()])
+    return x, y
+
+
+def apply_merged_ladder_combined(
+    fit_summary_rows: list[dict],
+    selected_rows: list[dict],
+    part_fits: dict[str, Path],
+    part_csvs: dict[str, Path],
+    plant_factors: pd.DataFrame | None,
+    region_type: str,
+    region_col: str,
+) -> tuple[list[dict], list[dict]]:
+    """combined_method merged_ladder: replace every combined curve whose (scenario, region, year)
+    has both a fossil_unabated and a scrap_eaf selected fit and both part plant ladders by a free
+    refit (_fit_and_select) of the merged ladder (merged_ladder_points). The part ladders get the
+    same A_11e plant factors as the combined ladder. Curves without both parts (e.g. a region
+    with one route only, or MIC3 tracks, which have no plant ladder of their own) keep the
+    combined plant-ladder fit."""
+    parts = {}
+    for group in COMBINED_PARTS:
+        df = pd.read_parquet(part_fits[group])
+        df = df[df["selected_fit_model"].notna()]
+        parts[group] = {
+            (str(r["scenario"]), str(r[region_col]), str(r["year"])): r for _, r in df.iterrows()
+        }
+    ladders = {}
+    for group in COMBINED_PARTS:
+        raw = pd.read_csv(part_csvs[group])
+        if plant_factors is not None:
+            raw = apply_plant_factors(raw, plant_factors, region_col)
+        lad = _prepare_steel_iq_prices(raw, region_col)
+        lad[region_col] = lad[region_col].astype(str)
+        ladders[group] = {
+            (str(mode), region): d.sort_values(
+                ["total_cost_eur_per_t", "steel_iq_cumulative_supply_Mt"]
+            )
+            for (mode, region), d in lad.groupby(["mode", region_col])
+        }
+
+    new_selected: list[dict] = []
+    replaced: dict[tuple[str, str, str], list[dict]] = {}
+    kept: list[tuple[str, str, str]] = []
+    excess = []
+    for row in selected_rows:
+        key = (str(row["scenario"]), str(row[region_col]), str(row["year"]))
+        mode = f"steel-iq_{key[0]}"
+        have = all(key in parts[g] and (mode, key[1]) in ladders[g] for g in COMBINED_PARTS)
+        if not have:
+            kept.append(key)
+            new_selected.append(row)
+            continue
+        part_rows = [parts[g][key] for g in COMBINED_PARTS]
+        x, y = merged_ladder_points(
+            [ladders[g][(mode, key[1])] for g in COMBINED_PARTS],
+            [float(r["max_supply_Mt"]) for r in part_rows],
+        )
+        fits, selected = _fit_and_select(
+            x, y, region_type, key[1], region_col, "combined", key[0], key[2]
+        )
+        if selected is None or selected["fit_source"] != FIT_SOURCE_FITTED:
+            kept.append(key)
+            new_selected.append(row)
+            continue
+        selected["selection_trace"] = (
+            f"{selected['selection_trace']}; merged ladder: fossil_unabated + scrap_eaf plants, "
+            f"each stretched to its own A_11d max, refit (free selection)"
+        )
+        selected["fit_source"] = FIT_SOURCE_MERGED
+        excess.append(combined_excess_over_parts(selected, part_rows))
+        replaced[key] = fits
+        new_selected.append(selected)
+
+    new_fit_rows = [
+        r
+        for r in fit_summary_rows
+        if (str(r["scenario"]), str(r[region_col]), str(r["year"])) not in replaced
+    ]
+    for fits in replaced.values():
+        new_fit_rows.extend(fits)
+
+    kept_regions = sorted({k[1] for k in kept if not k[0].startswith("mic3")})
+    msg = (
+        f"[MERGED] {region_type} combined: {len(replaced)} curves refitted to the merged "
+        f"fossil_unabated + scrap_eaf ladder, {len(kept)} kept from the combined plant ladder"
+    )
+    if kept_regions:
+        msg += f" (non-MIC3 regions kept: {kept_regions})"
+    print(msg)
+    if excess:
+        e = np.array(excess)
+        print(
+            f"[MERGED] combined above a part by > {SUM_CHECK_TOL_EUR} EUR/t: "
+            f"{int((e > SUM_CHECK_TOL_EUR).sum())} curves, median {np.median(e):.2f}, "
+            f"worst {e.max():.1f} EUR/t"
+        )
+    return new_fit_rows, new_selected
+
+
 def _load_a5b_lookup(
     a5b_path: Path, region_type: str, route_group: str, scenario_name: str
 ) -> pd.Series:
@@ -705,7 +851,7 @@ def build_capacity_plan(
     a5b_raw_path: Path,
     trace_path: Path,
     available_scrap_path: Path,
-    worldsteel_path: Path,
+    worldsteel_path: Path | None,
     scenario_name: str,
 ) -> pd.DataFrame:
     """Capacity-based curve maxima (Mt) per (scenario, region, year) for all three route groups,
@@ -734,13 +880,17 @@ def build_capacity_plan(
         / 1000.0
     )
 
-    # WorldSteel floor on the region total (all routes scaled by the same factor)
-    ws = pd.read_parquet(worldsteel_path)
-    ws = ws[
-        (ws["category"] == CAPACITY_CONFIG.get("worldsteel_category", "P01_crude"))
-        & ws["Year"].isin(CAPACITY_CONFIG.get("worldsteel_floor_years", [2022, 2023, 2024]))
-    ]
-    floor = (ws.groupby("region")["quantity"].max() / 1000.0).to_dict()
+    # WorldSteel floor on the region total (all routes scaled by the same factor); baseline
+    # adjustment "worldsteel_floor" only -- "country_reconciliation" has already scaled the plants.
+    floor: dict = {}
+    if BASELINE_ADJUSTMENT == "worldsteel_floor":
+        ws = pd.read_parquet(worldsteel_path)
+        ws = ws[
+            (ws["category"] == CAPACITY_CONFIG.get("worldsteel_category", "P01_crude"))
+            & ws["Year"].isin(CAPACITY_CONFIG.get("worldsteel_floor_years", [2022, 2023, 2024]))
+        ]
+        floor = (ws.groupby("region")["quantity"].max() / 1000.0).to_dict()
+    reconciled = BASELINE_ADJUSTMENT == "country_reconciliation"
 
     a5d_nondri = _series_lookup(a5d_path, a5b_region_col, scenario_name, "non_dri_steel_demand_mt")
     # total = combined x REMIND's raw total / non-DRI production of the same year, i.e. the
@@ -869,6 +1019,7 @@ def build_capacity_plan(
 
     plan = pd.DataFrame(out)
     plan["region_type"] = region_type
+    plan["capacity_reconciled"] = reconciled
     base = plan[
         (plan["scenario"] == FLAT_LADDER_K_SCENARIO)
         & (plan["year"].isin([BASELINE_YEAR, PROJECTION_YEARS[-1]]))
@@ -1030,8 +1181,12 @@ def process_steel_iq_supply_curve_selection(
     mic3_deltas: Path | None = None,
     capacity_inputs: dict[str, Path] | None = None,
     combined_parts: dict[str, Path] | None = None,
+    merged_ladder: dict[str, dict[str, Path]] | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """`capacity_inputs` (quantity_basis steel_iq_capacity only): paths keyed combined_csv,
+    """`merged_ladder` (route_group combined, combined_method merged_ladder): {"fits": the
+    fossil_unabated/scrap_eaf selected-fit parquets, "csvs": their A_11a CSVs}; see
+    apply_merged_ladder_combined.
+    `capacity_inputs` (quantity_basis steel_iq_capacity only): paths keyed combined_csv,
     a5b_raw, a5d_trace, available_scrap, worldsteel -- see build_capacity_plan.
     `combined_parts` (route_group combined, config steel_iq.projection.combined_from_parts): the
     selected-fit parquets of fossil_unabated and scrap_eaf. The combined curves are then their
@@ -1079,25 +1234,42 @@ def process_steel_iq_supply_curve_selection(
             f"Available: {list(steel_iq.columns)}"
         )
 
+    capacity_inputs = capacity_inputs or {}
+    plant_factors = None
+    if QUANTITY_BASIS == "steel_iq_capacity" and BASELINE_ADJUSTMENT == "country_reconciliation":
+        if "reconciliation" not in capacity_inputs:
+            raise ValueError(
+                "baseline_adjustment country_reconciliation needs the A_11e country table "
+                "(--capacity-reconciliation)"
+            )
+        # every plant row (all modes, so also the MIC3 base rows) scaled by its A_11e factor
+        plant_factors = load_plant_factors(capacity_inputs["reconciliation"], region_type)
+        steel_iq = apply_plant_factors(steel_iq, plant_factors, region_col)
+
     ladder = _prepare_steel_iq_prices(steel_iq, region_col)
 
     scenario_name = REMIND_CONFIG["default"][0]
     if QUANTITY_BASIS == "steel_iq_capacity":
-        required = {"combined_csv", "a5b_raw", "a5d_trace", "available_scrap", "worldsteel"}
-        missing = required.difference(capacity_inputs or {})
+        required = {"combined_csv", "a5b_raw", "a5d_trace", "available_scrap"}
+        if BASELINE_ADJUSTMENT == "worldsteel_floor":
+            required.add("worldsteel")
+        missing = required.difference(capacity_inputs)
         if missing:
             raise ValueError(
                 f"quantity_basis steel_iq_capacity needs the capacity inputs {sorted(missing)} "
                 f"(--capacity-steel-iq-combined/--a5b-raw/--a5d-trace/--available-scrap/--worldsteel)"
             )
+        capacity_rows = pd.read_csv(capacity_inputs["combined_csv"])
+        if plant_factors is not None:
+            capacity_rows = apply_plant_factors(capacity_rows, plant_factors, region_col)
         plan = build_capacity_plan(
-            pd.read_csv(capacity_inputs["combined_csv"]),
+            capacity_rows,
             region_type,
             a5b_input,
             capacity_inputs["a5b_raw"],
             capacity_inputs["a5d_trace"],
             capacity_inputs["available_scrap"],
-            capacity_inputs["worldsteel"],
+            capacity_inputs.get("worldsteel"),
             scenario_name,
         )
         plan_path = (
@@ -1210,6 +1382,21 @@ def process_steel_iq_supply_curve_selection(
         fit_summary_rows.extend(mic3_fit_rows)
         selected_fit_rows.extend(mic3_selected_rows)
 
+    if merged_ladder is not None:
+        if route_group != "combined":
+            raise ValueError(
+                f"merged_ladder is only valid for route_group 'combined', got {route_group!r}"
+            )
+        fit_summary_rows, selected_fit_rows = apply_merged_ladder_combined(
+            fit_summary_rows,
+            selected_fit_rows,
+            merged_ladder["fits"],
+            merged_ladder["csvs"],
+            plant_factors,
+            region_type,
+            region_col,
+        )
+
     return _write_selection_outputs(
         fit_summary_rows,
         selected_fit_rows,
@@ -1314,7 +1501,13 @@ def main() -> None:
         "--worldsteel",
         dest="worldsteel",
         type=Path,
-        help="A_4 categorised production parquet of this region type (floor)",
+        help="A_4 categorised production parquet of this region type (baseline_adjustment worldsteel_floor)",
+    )
+    cap.add_argument(
+        "--capacity-reconciliation",
+        dest="reconciliation",
+        type=Path,
+        help="A_11e per-country table of this region type (baseline_adjustment country_reconciliation)",
     )
     parser.add_argument(
         "--combined-from-parts",
@@ -1325,13 +1518,38 @@ def main() -> None:
         help="route group combined only: selected-fit parquets of fossil_unabated and scrap_eaf; "
         "the combined curves become their horizontal sum (config steel_iq.projection.combined_from_parts)",
     )
+    parser.add_argument(
+        "--merged-ladder",
+        nargs=4,
+        type=Path,
+        default=None,
+        metavar=("FOSSIL_UNABATED_FIT", "SCRAP_EAF_FIT", "FOSSIL_UNABATED_CSV", "SCRAP_EAF_CSV"),
+        help="route group combined only: selected-fit parquets and A_11a CSVs of fossil_unabated "
+        "and scrap_eaf; combined curves are refitted to the merged part ladders (config "
+        "steel_iq.projection.combined_method merged_ladder)",
+    )
     args = parser.parse_args()
+    merged_ladder = (
+        {
+            "fits": dict(zip(COMBINED_PARTS, args.merged_ladder[:2])),
+            "csvs": dict(zip(COMBINED_PARTS, args.merged_ladder[2:])),
+        }
+        if args.merged_ladder
+        else None
+    )
     combined_parts = (
         dict(zip(COMBINED_PARTS, args.combined_from_parts)) if args.combined_from_parts else None
     )
     capacity_inputs = {
         k: getattr(args, k)
-        for k in ("combined_csv", "a5b_raw", "a5d_trace", "available_scrap", "worldsteel")
+        for k in (
+            "combined_csv",
+            "a5b_raw",
+            "a5d_trace",
+            "available_scrap",
+            "worldsteel",
+            "reconciliation",
+        )
         if getattr(args, k) is not None
     }
 
@@ -1345,6 +1563,7 @@ def main() -> None:
         mic3_deltas=args.mic3_deltas,
         capacity_inputs=capacity_inputs,
         combined_parts=combined_parts,
+        merged_ladder=merged_ladder,
     )
 
     if args.selected_fit_output_ext != args.selected_fit_output:

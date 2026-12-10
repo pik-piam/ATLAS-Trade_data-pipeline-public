@@ -1,22 +1,23 @@
 """
-ATLAS Trade Data Pipeline - Modular Snakemake Workflow
-Organized by Year and HS2 Chapter for parallelization
+ATLAS-Trade data pipeline: builds the model inputs of ATLAS-Trade (pik-piam/ATLAS-Trade-public)
+from raw trade, transport-cost, production, MFA, REMIND, CO2-intensity and supply-curve data.
 
-Data structure:
-- A_2: BACI_steel_trade_iso3_HS{hs}_Y{year}.parquet (90 files: 3 chapters × 30 years)
-- A_3b: UNCTAD_steel_transport_costs_filtered_iso3_HS{hs}_Y{year}.parquet (90 files)
-- A_3c: UNCTAD_regional_transport_costs_steel_HS{hs}_Y{year}.parquet (90 files)
-- A_3d: merged_bilateral_trade_with_transport_costs_iso3_HS{hs}_Y{year}.parquet (90 files)
-- A_3e: categorised_bilateral_trade_and_transport_costs_iso3_HS{hs}_Y{year}.parquet (90 files)
-- A_3f: categorised_regional_bilateral_trade_and_transport_costs.parquet (combined)
-- A_9: GSCT supply curves (CSV creation, processing, plots)
-- A_10: TRACE supply curves (processing, plots)
+Stages (one module per stage in src/pre_processing/, one runner per rule in scripts/):
+- A_1      region mappings (REMIND H12, ATLAS 27)
+- A_2-A_3  BACI trade + tariffs, UNCTAD/OECD transport costs, outlier correction, categorisation,
+           regional aggregation (A_3f) and export product-mix index (A_3h); split by year x HS chapter
+- A_4      WorldSteel steel production; A_4c plastics production (REMIND-MFA)
+- A_5      REMIND technology shares and steel demand, GEM/OECD capacity, income-group growth caps
+- A_6      REMIND-MFA steel fabrication demand and available scrap; A_6c plastics fabrication demand
+- A_7/A_8  CO2 intensities (CBAM benchmarks, Steel-iq plants) and EU ETS price projections
+- A_10a    TRACE green (HBI/DRI) supply curves
+- A_11     Steel-iq grey supply curves (merge, capacity reconciliation, fit selection)
+- A_12a    MIC3 (FORECAST) cost shifts for the Steel-iq curves
 
-Execution:
-    snakemake --cores all              # Run all stages in parallel by year/chapter
-    snakemake --cores 1 rule_name      # Run specific rule
-    snakemake --dry-run                # Dry run
-    snakemake --dag | dot -Tpng > dag.png  # Visualize DAG
+Execution (always through pixi, see pyproject.toml tasks):
+    python -m snakemake --dry-run                 # show what would run
+    python -m snakemake --cores all               # build every model input (rule all)
+    python -m snakemake <target file> --cores 1   # build one output
 """
 
 import os
@@ -41,12 +42,11 @@ OECD_ITIC_BULK = P.OECD_ITIC_BULK.as_posix()
 WORLDSTEEL = P.WORLDSTEEL.as_posix()
 CBAM_CO2 = P.CBAM_CO2.as_posix()
 
-# In-repo roots stay repo-relative so the Snakemake DAG cache + DVC lock are preserved.
+# In-repo roots stay repo-relative so the Snakemake DAG cache is preserved.
 PD = P.PROCESSED_DATA_REL
 MI = P.MODEL_INPUTS_REL
-VIS = P.VISUALISATION_REL
 LOGS = P.LOGS_REL
-# Sibling repo receiving model_inputs copies (relative default; ATLAS_TRADE_REPO to relocate).
+# Model repo receiving copies of the model inputs (default ../ATLAS-Trade-public; ATLAS_TRADE_REPO to relocate).
 EXT = P.ATLAS_TRADE.as_posix()
 EXT_MI = P.ATLAS_TRADE_MODEL_INPUTS.as_posix()
 
@@ -111,10 +111,11 @@ REMIND_SCENARIOS = config["remind"]["scenarios"]
 REMIND_INPUT_DIR = P.REMIND_INPUT.as_posix()
 REMIND_MR_DRIVERS_DIR = P.REMIND_MR_DRIVERS.as_posix()
 
-# Steelmaking-capacity raw data (A_5e GEM); file names come from config.yaml. (OECD capacity, formerly a
-# pipeline stage, is processed outside the pipeline in helper/A_5_OECD/.)
+# Steelmaking-capacity raw data (A_5e GEM); file names come from config.yaml.
 GEM_STEEL_UNIT_FILE = P.GEM_TRACKER.as_posix() + "/" + config["gem_capacity"]["steel_unit_file"]
 GEM_PLANT_FILE = P.GEM_TRACKER.as_posix() + "/" + config["gem_capacity"]["plant_file"]
+# OECD steelmaking capacity (A_5f; capacity reference for A_11e)
+OECD_CAPACITY_FILE = P.OECD_STEEL_CAPACITY.as_posix() + "/" + config["oecd_capacity"]["file"]
 
 # MFA fabrication data
 MFA_STEEL_INPUT_FILE = (P.MFA_INPUT_DIRECTORY / "steel" / "steel_market__manufacturing.csv").as_posix()
@@ -130,8 +131,6 @@ ETS_PRICE_FILE = P.ETS_PRICE.as_posix()
 ETS_CBAM_FACTOR_FILE = P.ETS_CBAM_FACTOR.as_posix()
 ETS_YEARS = range(config["ets"]["years"]["start"], config["ets"]["years"]["end"] + 1)
 
-# GSCT data
-GSCT_INPUT_EXCEL = P.GSCT_INPUT_EXCEL.as_posix()
 
 # TRACE data
 TRACE_INPUT_DIR = P.TRACE_INPUT.as_posix()
@@ -224,199 +223,70 @@ def get_tariff_year(baci_year):
 # ============================================================================
 
 rule all:
-    """Define the final outputs of the complete pipeline."""
+    """The inputs ATLAS-Trade-public reads: data/model_inputs/ here and the copy in the model repo."""
     input:
         # Region mapping (A_1)
-        PD + "/Remind_H12_unm49_iso3_region_mapping.csv",
-        PD + "/Remind_H12_unm49_iso3_region_mapping.json",
-        # Enhanced region mapping (A_1b) - REMIND + ATLAS
-        PD + "/Combined_REMIND_ATLAS_unm49_iso3_region_mapping.csv",
-        PD + "/Combined_REMIND_ATLAS_unm49_iso3_region_mapping.json",
-        
-        # BACI filtering (A_2a) - split by year and HS chapter
-        expand(PD + "/A_2a_BACI_steel_trade/A_2a_BACI_steel_trade_iso3_HS{hs}_Y{year}.parquet", 
-               year=BACI_YEARS, hs=HS_CHAPTERS),
-        
-        # BACI tariffs filtering (A_2b) - split by year and HS chapter
-        expand(PD + "/A_2b_BACI_tariffs_steel/A_2b_BACI_tariffs_steel_HS{hs}_Y{year}.parquet",
-               year=TARIFF_YEARS, hs=HS_CHAPTERS),
-        
-        # BACI with tariffs (A_2c) - split by year and HS chapter
-        expand(PD + "/A_2c_BACI_trade_with_tariffs/A_2c_BACI_trade_with_tariffs_HS{hs}_Y{year}.parquet",
-               year=BACI_YEARS, hs=HS_CHAPTERS),
-        
-        # UNCTAD steel filtering (A_3b) - split by year and HS chapter
-        expand(PD + "/A_3b_UNCTAD_trans_costs_fltrd/A_3b_UNCTAD_steel_transport_costs_filtered_iso3_HS{hs}_Y{year}.parquet",
-               year=TRANSPORT_YEARS, hs=HS_CHAPTERS),
-        
-        # UNCTAD aggregation (A_3c) - split by year and HS chapter
-        expand(PD + "/A_3c_UNCTAD_reg_trans_costs/A_3c_UNCTAD_regional_transport_costs_steel_HS{hs}_Y{year}.parquet",
-               year=TRANSPORT_YEARS, hs=HS_CHAPTERS),
-        
-        # BACI-UNCTAD merge (A_3d) - split by year and HS chapter
-        expand(PD + "/A_3d_merged_trade/A_3d_merged_bilateral_trade_with_transport_costs_iso3_HS{hs}_Y{year}.parquet",
-               year=BACI_YEARS, hs=HS_CHAPTERS),
-        
-        # Categorisation (A_3e) - split by year and HS chapter
-        expand(PD + "/A_3e_categorised_trade/A_3e_categorised_bilateral_trade_and_transport_costs_iso3_HS{hs}_Y{year}.parquet",
-               year=BACI_YEARS, hs=HS_CHAPTERS),
-        
-        # Regional aggregation (A_3f) - combined final output for each region type
+        MI + "/regionmappingH12.csv",
+        EXT_MI + "/regionmappingH12.csv",
+
+        # Bilateral trade with transport costs (A_3f) and export product-mix index (A_3h)
         expand(MI + "/A_3f_categorised_regional_bilateral_trade_and_transport_costs_{region_type}.parquet",
                region_type=REGION_TYPES),
         expand(EXT_MI + "/A_3f_categorised_regional_bilateral_trade_and_transport_costs_{region_type}.parquet",
                region_type=REGION_TYPES),
-
-        # Export product-mix index (A_3h) - per region type
         expand(MI + "/A_3h_export_mix_index_{region_type}.parquet", region_type=REGION_TYPES),
-        expand(EXT + "/data/model_inputs/A_3h_export_mix_index_{region_type}.parquet",
-               region_type=REGION_TYPES),
+        expand(EXT_MI + "/A_3h_export_mix_index_{region_type}.parquet", region_type=REGION_TYPES),
 
-        # A_3d2 cross-country correction (production A_3d correction pass) - audit logs
-        expand(PD + "/A_3d2_cross_country_corrected_trade/A_3d2_cross_country_audit_log_HS{hs}.parquet",
-               hs=HS_CHAPTERS),
-
-        # A_3e1 / A_3f1 residual-outlier side reports
-        expand(PD + "/A_3e1_residual_outliers/A_3e1_residual_outliers_HS{hs}.parquet",
-               hs=HS_CHAPTERS),
-        expand(PD + "/A_3f1_residual_outliers/A_3f1_residual_outliers_{region_type}.parquet",
-               region_type=REGION_TYPES),
-
-        # Steel production (A_4) - two-step workflow
-        # A_4a: ISO3-level files (by category)
-        expand(PD + "/A_4_steel_production_iso3/A_4_steel_production_iso3_{category}.parquet",
-               category=WS_PRODUCT_CATEGORIES),
-        # A_4b: Regional aggregation (combined output per region type)
+        # Steel production (A_4) and plastics production (A_4c)
         expand(MI + "/A_4_steel_production_categorised_region_{region_type}.parquet",
                region_type=REGION_TYPES),
         expand(EXT_MI + "/A_4_steel_production_categorised_region_{region_type}.parquet",
                region_type=REGION_TYPES),
-        
-        # REMIND steel demand (A_5) - two-step workflow
-        # A_5a: Scenario-level files (by scenario)
-        expand(PD + "/A_5a_REMIND_steel_data/A_5a_steel_data_{scenario}.parquet",
-               scenario=REMIND_SCENARIOS),
-        # A_5b: Regional aggregation (combined output)
+        MI + "/A_4c_plastics_production_REMIND.parquet",
+        EXT_MI + "/A_4c_plastics_production_REMIND.parquet",
+
+        # REMIND technology shares and steel demand (A_5b); the ATLAS table needs ISO3 MFA data
         MI + "/A_5b_REMIND_regional_dri_share_and_steel_demand.parquet",
         EXT_MI + "/A_5b_REMIND_regional_dri_share_and_steel_demand.parquet",
-        # A_5b: ATLAS regional aggregation (MFA-demand-weighted downscaling, needs ISO3 MFA data)
         *([
             MI + "/A_5b_ATLAS_regional_dri_share_and_steel_demand.parquet",
             EXT_MI + "/A_5b_ATLAS_regional_dri_share_and_steel_demand.parquet",
-            PD + "/A_5b_ATLAS_regional_dri_share_and_steel_demand_iso3.parquet",
         ] if "ATLAS" in MFA_REGION_TYPES else []),
 
-        # Steelmaking capacity (A_5e GEM): regional levels + growth tables
-        PD + "/A_5e_GEM_steel_capacity/A_5e_GEM_steel_units.parquet",
-        PD + "/A_5e_GEM_steel_capacity/A_5e_GEM_steel_units_log.parquet",
-        PD + "/A_5e_GEM_steel_capacity/A_5e_GEM_steel_capacity_iso3.parquet",
-        expand(PD + "/A_5e_GEM_steel_capacity/A_5e_GEM_steel_capacity_{region_type}.parquet", region_type=REGION_TYPES),
-        expand(PD + "/A_5e_GEM_steel_capacity/A_5e_GEM_steel_capacity_rolling5y_growth_{region_type}.parquet",
-               region_type=REGION_TYPES),
-
-        # Income-group CAGR bounds from GEM capacity (A_5c) and the capped REMIND trajectories (A_5d)
-        PD + "/A_5c_historical_income_cagr_bounds/A_5c_income_cagr_bounds.parquet",
-        MI + "/A_5d_REMIND_income_capped_dri_share_and_steel_demand.parquet",
-        # A_5d ATLAS reuses the A_5b ATLAS MFA-weighted downscaling (needs ISO3 MFA data)
-        *([MI + "/A_5d_ATLAS_income_capped_dri_share_and_steel_demand.parquet"]
-          if "ATLAS" in MFA_REGION_TYPES else []),
-
-        # MFA fabrication (A_6)
-        MI + "/A_6_MFA_fabrication_data.parquet",
-        # MFA fabrication regional aggregation (A_6b) - per region type
-        expand(MI + "/A_6b_MFA_fabrication_data_{region_type}.parquet",
-               region_type=MFA_REGION_TYPES),
-        expand(EXT_MI + "/A_6b_MFA_fabrication_data_{region_type}.parquet",
-               region_type=MFA_REGION_TYPES),
-
-        # Plastics remind-mfa ingest (A_4c production, A_6c fabrication demand)
-        MI + "/A_4c_plastics_production_REMIND.parquet",
-        EXT_MI + "/A_4c_plastics_production_REMIND.parquet",
+        # Steel fabrication demand (A_6b), plastics fabrication demand (A_6c), available scrap (A_6d)
+        expand(MI + "/A_6b_MFA_fabrication_data_{region_type}.parquet", region_type=MFA_REGION_TYPES),
+        expand(EXT_MI + "/A_6b_MFA_fabrication_data_{region_type}.parquet", region_type=MFA_REGION_TYPES),
         MI + "/A_6c_plastics_fabrication_data_REMIND.parquet",
         EXT_MI + "/A_6c_plastics_fabrication_data_REMIND.parquet",
-
-        # REMIND-MFA available scrap (A_6d): BOF + EAF scrap (excess/EOL as extra columns),
-        # ISO3 + REMIND + ATLAS (with H12 MFA data only REMIND)
         *A_6D_OUTPUTS.values(),
 
-        # CBAM CO2 intensity merge (A_7)
+        # CO2 intensities: CBAM benchmarks (A_7, REMIND + ATLAS mirror) and Steel-iq plants (A_7b)
         MI + "/A_7_CBAM_merged.parquet",
         EXT_MI + "/A_7_CBAM_merged.parquet",
-        # A_7: ATLAS mirror (pragmatic ATLAS region expansion)
         MI + "/A_7_CBAM_merged_ATLAS.parquet",
         EXT_MI + "/A_7_CBAM_merged_ATLAS.parquet",
+        expand(MI + "/A_7b_steel_iq_CO2_intensity_{region_type}_{route_group}.parquet",
+               region_type=REGION_TYPES, route_group=ROUTE_GROUPS),
+        expand(EXT_MI + "/A_7b_steel_iq_CO2_intensity_{region_type}_{route_group}.parquet",
+               region_type=REGION_TYPES, route_group=ROUTE_GROUPS),
 
         # EU ETS price projections (A_8)
         MI + "/A_8_EU_ETS_price_projections.parquet",
         EXT_MI + "/A_8_EU_ETS_price_projections.parquet",
-        
-        # GSCT supply curves (A_9)
-        PD + "/A_9a_gsct/gsct_grey_steel_supply_curves.csv",
-        expand(PD + "/A_9a_gsct/A_9b_gsct_supply_curve_points_{region_type}.parquet", region_type=REGION_TYPES),
-        expand(MI + "/A_9b_gsct_supply_curve_params_{region_type}.parquet", region_type=REGION_TYPES),
-        expand(VIS + "/A_9a_gsct/A_9c_gsct_supply_curves_{region_type}_plots.pdf", region_type=REGION_TYPES),
-        EXT + "/data/processed_data/A_9a_gsct/gsct_grey_steel_supply_curves.csv",
-        expand(EXT_MI + "/A_9b_gsct_supply_curve_params_{region_type}.parquet", region_type=REGION_TYPES),
 
-        # Steel-iq grey supply curves (A_11) - fossil_unabated / scrap_eaf / combined
-        expand(PD + "/A_11a_steel_iq/A_11a_steel_iq_supply_curves_{region_type}_{route_group}.csv",
-               region_type=REGION_TYPES, route_group=ROUTE_GROUPS),
-        expand(PD + "/A_11a_steel_iq/A_11b_steel_iq_supply_curve_points_{region_type}_{route_group}.parquet",
-               region_type=REGION_TYPES, route_group=ROUTE_GROUPS),
-        expand(MI + "/A_11b_steel_iq_supply_curve_params_{region_type}_{route_group}.parquet",
-               region_type=REGION_TYPES, route_group=ROUTE_GROUPS),
-        expand(VIS + "/A_11a_steel_iq/A_11c_steel_iq_supply_curves_{region_type}_{route_group}_plots",
-               region_type=REGION_TYPES, route_group=ROUTE_GROUPS),
-        expand(EXT + "/data/processed_data/A_11a_steel_iq/A_11a_steel_iq_supply_curves_{region_type}_{route_group}.csv",
-               region_type=REGION_TYPES, route_group=ROUTE_GROUPS),
-
-        # Steel-iq bottom-up CO2 intensity (A_7b) - alternative/companion to A_7_CBAM
-        expand(MI + "/A_7b_steel_iq_CO2_intensity_{region_type}_{route_group}.parquet",
-               region_type=REGION_TYPES, route_group=ROUTE_GROUPS),
-        expand(EXT_MI + "/A_7b_steel_iq_CO2_intensity_{region_type}_{route_group}.parquet",
-               region_type=REGION_TYPES, route_group=ROUTE_GROUPS),
-
-        # Steel-iq best-fit selection + REMIND/ATLAS future-year projections (A_11d) --
-        # independent of A_11b, reads A_11a's merged CSV directly.
-        expand(PD + "/A_11_steel_iq/A_11d_steel_iq_supply_curve_fit_summary_{region_type}_{route_group}.parquet",
-               region_type=MFA_REGION_TYPES, route_group=A11D_ROUTE_GROUPS),
-        expand(MI + "/A_11d_steel_iq_supply_curve_selected_fit_{region_type}_{route_group}.parquet",
-               region_type=MFA_REGION_TYPES, route_group=A11D_ROUTE_GROUPS),
-        expand(EXT_MI + "/A_11d_steel_iq_supply_curve_selected_fit_{region_type}_{route_group}.parquet",
-               region_type=MFA_REGION_TYPES, route_group=A11D_ROUTE_GROUPS),
-
-        # Steel-iq bottom-up CO2 intensity (A_7b) - alternative/companion to A_7_CBAM
-        expand(MI + "/A_7b_steel_iq_CO2_intensity_{region_type}_{route_group}.parquet",
-               region_type=REGION_TYPES, route_group=ROUTE_GROUPS),
-        expand(EXT_MI + "/A_7b_steel_iq_CO2_intensity_{region_type}_{route_group}.parquet",
-               region_type=REGION_TYPES, route_group=ROUTE_GROUPS),
-
-        # Steel-iq best-fit selection + REMIND/ATLAS future-year projections (A_11d) --
-        # independent of A_11b, reads A_11a's merged CSV directly.
-        expand(PD + "/A_11_steel_iq/A_11d_steel_iq_supply_curve_fit_summary_{region_type}_{route_group}.parquet",
-               region_type=MFA_REGION_TYPES, route_group=A11D_ROUTE_GROUPS),
-        expand(MI + "/A_11d_steel_iq_supply_curve_selected_fit_{region_type}_{route_group}.parquet",
-               region_type=MFA_REGION_TYPES, route_group=A11D_ROUTE_GROUPS),
-        expand(EXT_MI + "/A_11d_steel_iq_supply_curve_selected_fit_{region_type}_{route_group}.parquet",
-               region_type=MFA_REGION_TYPES, route_group=A11D_ROUTE_GROUPS),
-
-        # TRACE supply curves (A_10a/A_10b) - unified REMIND + ATLAS workflow
-        expand(PD + "/A_10_trace/A_10a_trace_supply_curves_tidy_{region_type}.parquet",
-               region_type=REGION_TYPES),
-        expand(PD + "/A_10_trace/A_10a_trace_supply_curves_aggregated_{region_type}.parquet",
-               region_type=REGION_TYPES),
-        expand(PD + "/A_10_trace/A_10a_trace_supply_curves_fit_summary_{region_type}.parquet",
-               region_type=REGION_TYPES),
+        # TRACE green (HBI/DRI) supply curves (A_10a)
         expand(MI + "/A_10a_trace_supply_curves_selected_fit_{region_type}.parquet",
-               region_type=REGION_TYPES),
-        expand(VIS + "/A_10_trace/A_10b_trace_supply_curves_plots_{region_type}.pdf",
-               region_type=REGION_TYPES),
-        expand(EXT_MI + "/A_10a_trace_supply_curves_aggregated_{region_type}.parquet",
-               region_type=REGION_TYPES),
-        expand(EXT_MI + "/A_10a_trace_supply_curves_fit_summary_{region_type}.parquet",
                region_type=REGION_TYPES),
         expand(EXT_MI + "/A_10a_trace_supply_curves_selected_fit_{region_type}.parquet",
                region_type=REGION_TYPES),
+        expand(EXT_MI + "/A_10a_trace_supply_curves_aggregated_{region_type}.parquet",
+               region_type=REGION_TYPES),
+
+        # Steel-iq grey supply curves: selected fits and future-year projections (A_11d)
+        expand(MI + "/A_11d_steel_iq_supply_curve_selected_fit_{region_type}_{route_group}.parquet",
+               region_type=MFA_REGION_TYPES, route_group=A11D_ROUTE_GROUPS),
+        expand(EXT_MI + "/A_11d_steel_iq_supply_curve_selected_fit_{region_type}_{route_group}.parquet",
+               region_type=MFA_REGION_TYPES, route_group=A11D_ROUTE_GROUPS),
 
 
 # ============================================================================
@@ -439,6 +309,23 @@ rule a_1_region_mapping:
         "logs/a_1_region_mapping.log"
     shell:
         "pixi run python scripts/run_a1_region_mapping.py > {log} 2>&1"
+
+
+rule a_1_model_region_mapping:
+    """
+    Copy REMIND's H12 region mapping (raw regionmappingH12.csv, also read by A_1) to the model
+    inputs: ATLAS-Trade reads it directly.
+    """
+    input:
+        P.REGION_MAP_H12_RAW.as_posix(),
+    output:
+        local=MI + "/regionmappingH12.csv",
+        external=EXT_MI + "/regionmappingH12.csv",
+    run:
+        import shutil
+        for target in output:
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            shutil.copyfile(input[0], target)
 
 
 # ============================================================================
@@ -833,11 +720,9 @@ rule a_3d2_cross_country_correction:
     A_3d2_cross_country_correction.py), on top of raw A_3d -- one combined pass, no
     intermediate manually-corrected directory is written.
 
-    Unlike a_3d2_outlier_correction / a_3d2_percentile_gate above, this rule DOES feed
-    a_3e_categorisation -- it is the sole production A_3d correction pass. The
-    per-chapter manual-review CSV is a genuine rule input: editing it invalidates this
-    HS chapter's entire downstream chain (a_3e_categorisation -> a_3f_regional_aggregation
-    -> a_3e1/a_3f1_residual_outlier_scan).
+    This is the only A_3d correction pass and it feeds a_3e_categorisation. The per-chapter
+    manual-review CSV is a genuine rule input: editing it invalidates this HS chapter's
+    entire downstream chain (a_3e_categorisation -> a_3f_regional_aggregation, a_3h).
     """
     input:
         merged=expand(
@@ -958,69 +843,6 @@ rule a_3h_export_mix_index:
         "logs/a_3h_export_mix_index_{region_type}.log"
     shell:
         "pixi run python scripts/run_a3h_export_mix_index.py {params.input_dir} {output.mix} {output.mix_ext} {params.region_type} > {log} 2>&1"
-
-
-# ============================================================================
-# STAGE A_3e1 / A_3f1: RESIDUAL-OUTLIER SCAN (side report, after A_3d2/A_3e correction)
-# ============================================================================
-
-rule a_3e1_residual_outlier_scan:
-    """
-    Side report only: scans production A_3e (now built from A_3d2-corrected data) for
-    rows STILL exceeding p_ratio_t>100 AND p_ratio_c>100 AND v_raw>500kUSD AND
-    q_raw>1000 tonnes (ALL FOUR required, see config.yaml's residual_outlier_scan_A3e
-    section). Never modifies A_3e_categorised_trade/.
-    """
-    input:
-        categorised=expand(
-            PD + "/A_3e_categorised_trade/A_3e_categorised_bilateral_trade_and_transport_costs_iso3_HS{hs}_Y{year}.parquet",
-            year=BACI_YEARS, allow_missing=True,
-        ),
-        script="scripts/run_a3e1_residual_outlier_scan.py",
-        src=[
-            "src/pre_processing/A_3e1_residual_outlier_scan.py",
-            "src/pre_processing/A_3e2_cross_country_correction.py",
-            "src/pre_processing/cross_country_price_reference.py",
-            "src/pre_processing/A_3e2_outlier_correction.py",
-        ],
-    params:
-        hs_chapter="{hs}",
-        input_dir=PD + "/A_3e_categorised_trade",
-        output_dir=PD + "/A_3e1_residual_outliers",
-    output:
-        flagged=PD + "/A_3e1_residual_outliers/A_3e1_residual_outliers_HS{hs}.parquet",
-    log:
-        "logs/a_3e1_residual_outlier_scan_HS{hs}.log"
-    shell:
-        "pixi run python scripts/run_a3e1_residual_outlier_scan.py {params.input_dir} {params.output_dir} {params.hs_chapter} > {log} 2>&1"
-
-
-rule a_3f1_residual_outlier_scan:
-    """
-    Side report only: scans production A_3f (per region_type, transitively rebuilt from
-    corrected A_3d2 data) for cells STILL exceeding p_ratio_t>100 AND p_ratio_c>100 AND
-    v_raw>500kUSD AND q_raw>1000 tonnes (see config.yaml's residual_outlier_scan_A3f
-    section). Never modifies data/model_inputs/.
-    """
-    input:
-        regional=MI + "/A_3f_categorised_regional_bilateral_trade_and_transport_costs_{region_type}.parquet",
-        script="scripts/run_a3f1_residual_outlier_scan.py",
-        src=[
-            "src/pre_processing/A_3f1_residual_outlier_scan.py",
-            "src/pre_processing/A_3f_regional_aggregation.py",
-            "src/utils.py",
-            "src/pre_processing/cross_country_price_reference.py",
-            "src/pre_processing/A_3f_outlier_scan.py",
-        ],
-    params:
-        model_inputs_dir=MI,
-        region_type="{region_type}",
-    output:
-        flagged=PD + "/A_3f1_residual_outliers/A_3f1_residual_outliers_{region_type}.parquet",
-    log:
-        "logs/a_3f1_residual_outlier_scan_{region_type}.log"
-    shell:
-        "pixi run python scripts/run_a3f1_residual_outlier_scan.py {params.model_inputs_dir} {output.flagged} {params.region_type} > {log} 2>&1"
 
 
 # ============================================================================
@@ -1239,13 +1061,32 @@ rule a_5e_gem_capacity_regional:
         "pixi run python scripts/run_a5e_gem_capacity_regional.py {input.iso3} {output.levels} {output.yearly} {output.rolling} {params.region_type} > {log} 2>&1"
 
 
+rule a_5f_oecd_capacity_iso3:
+    """
+    OECD crude steelmaking capacity (OECD.STI.SIP, DSD_STEEL_CAPACITY@DF_CRUDE_STEEL, total
+    equipment) per country with region codes. Used by A_11e as a capacity reference next to GEM.
+    """
+    input:
+        oecd_file=OECD_CAPACITY_FILE,
+        region_map=PD + "/Combined_REMIND_ATLAS_unm49_iso3_region_mapping.csv",
+        script="scripts/run_a5f_oecd_capacity_iso3.py",
+        src=["src/pre_processing/A_5f_OECD_steel_capacity.py", "src/pre_processing/A_5_capacity_growth_utils.py"],
+    resources:
+        network_io=1,
+    output:
+        iso3=PD + "/A_5_OECD_steel_capacity/OECD_steel_capacity_iso3.parquet",
+    log:
+        "logs/a_5f_oecd_capacity_iso3.log"
+    shell:
+        "pixi run python scripts/run_a5f_oecd_capacity_iso3.py {input.oecd_file} {input.region_map} {output.iso3} > {log} 2>&1"
+
+
 rule a_5c_income_cagr_bounds:
     """
     Rolling 5-year GEM steelmaking-CAPACITY growth (combined, BOF, EAF+IF) per REMIND-12 region,
     classified into World Bank income bands from REMIND's own GDP-per-capita trajectory at each
     window's base year (f_gdp.cs3r x st_population.cs4r), and per-technology / per-band empirical
-    min/max bounds, which a_5d uses to cap REMIND's future trajectories. OECD capacity can be added
-    for comparison outside the pipeline: helper/A_5_OECD/run_oecd_capacity.py --with-bounds.
+    min/max bounds, which a_5d uses to cap REMIND's future trajectories.
     """
     input:
         gem_rolling=PD + "/A_5e_GEM_steel_capacity/A_5e_GEM_steel_capacity_rolling5y_growth_REMIND.parquet",
@@ -1578,74 +1419,6 @@ rule a_8_ets_price_projections:
 
 
 # ============================================================================
-# STAGE A_9: GSCT SUPPLY CURVES
-# ============================================================================
-
-rule a_9a_create_gsct_csv:
-    """
-    Create GSCT steel supply curves CSV from Excel using combined REMIND+ATLAS region mapping.
-    Outputs CSV with both remind_region and ATLAS_CODE columns.
-    """
-    input:
-        excel=GSCT_INPUT_EXCEL,
-        region_map=PD + "/Combined_REMIND_ATLAS_unm49_iso3_region_mapping.csv",
-        script="scripts/run_a9a_create_gsct_csv.py",
-        src=["src/pre_processing/A_9a_create_gsct_csv.py", "src/utils.py"],
-    resources:
-        network_io=1,
-    output:
-        csv=PD + "/A_9a_gsct/gsct_grey_steel_supply_curves.csv",
-        csv_ext=EXT + "/data/processed_data/A_9a_gsct/gsct_grey_steel_supply_curves.csv",
-    log:
-        "logs/a_9a_create_gsct_csv.log"
-    shell:
-        "pixi run python scripts/run_a9a_create_gsct_csv.py {input.excel} {input.region_map} {output.csv} {output.csv_ext} > {log} 2>&1"
-
-
-rule a_9b_gsct_supply_curves:
-    """
-    Process GSCT supply curves anchored to WorldSteel production data.
-    Parameterized by region_type (REMIND or ATLAS).
-    Uses Approach B: loads config.yaml directly in the script.
-    """
-    input:
-        gsct_csv=PD + "/A_9a_gsct/gsct_grey_steel_supply_curves.csv",
-        worldsteel=lambda wildcards: MI + f"/A_4_steel_production_categorised_region_{wildcards.region_type}.parquet",
-        script="scripts/run_a9b_gsct_supply_curves.py",
-        src="src/pre_processing/A_9b_gsct_supply_curves.py",
-    params:
-        region_type="{region_type}",
-    output:
-        points=PD + "/A_9a_gsct/A_9b_gsct_supply_curve_points_{region_type}.parquet",
-        params=MI + "/A_9b_gsct_supply_curve_params_{region_type}.parquet",
-        params_ext=EXT_MI + "/A_9b_gsct_supply_curve_params_{region_type}.parquet",
-    log:
-        "logs/a_9b_gsct_supply_curves_{region_type}.log"
-    shell:
-        "pixi run python scripts/run_a9b_gsct_supply_curves.py {input.gsct_csv} {input.worldsteel} {output.points} {output.params} {output.params_ext} --region-type {params.region_type} > {log} 2>&1"
-
-
-rule a_9c_gsct_supply_curves_plots:
-    """
-    Generate GSCT supply curve PDF plots by region.
-    Parameterized by region_type.
-    """
-    input:
-        points=PD + "/A_9a_gsct/A_9b_gsct_supply_curve_points_{region_type}.parquet",
-        params=MI + "/A_9b_gsct_supply_curve_params_{region_type}.parquet",
-        script="scripts/run_a9c_gsct_supply_curves_plots.py",
-        src="src/pre_processing/A_9c_gsct_supply_curves_plots.py",
-    params:
-        region_type="{region_type}",
-    output:
-        pdf=VIS + "/A_9a_gsct/A_9c_gsct_supply_curves_{region_type}_plots.pdf",
-    log:
-        "logs/a_9c_gsct_plots_{region_type}.log"
-    shell:
-        "pixi run python scripts/run_a9c_gsct_supply_curves_plots.py {input.points} {input.params} {output.pdf} --region-type {params.region_type} > {log} 2>&1"
-
-
-# ============================================================================
 # STAGE A_10a: TRACE SUPPLY CURVES (unified REMIND + ATLAS workflow)
 # ============================================================================
 
@@ -1690,45 +1463,6 @@ rule a_10a_process_trace_supply:
         "logs/a_10a_process_trace_supply_{region_type}.log"
     shell:
         "pixi run python scripts/run_a10a_process_trace_supply.py {input.region_map} {output.tidy} {output.aggregated} {output.fit} {output.selected_fit} {output.aggregated_ext} {output.fit_ext} {output.selected_fit_ext} --region-type {params.region_type} --input-dir {params.input_dir} > {log} 2>&1"
-
-
-rule a_10b_plot_trace_supply_REMIND:
-    """
-    Generate TRACE supply curve PDF plots by REMIND region.
-    Dedicated workflow for REMIND regions, staying close to helper/plot_trace_supply_curves_pdf.py.
-    """
-    input:
-        aggregated=PD + "/A_10_trace/A_10a_trace_supply_curves_aggregated_REMIND.parquet",
-        fit=PD + "/A_10_trace/A_10a_trace_supply_curves_fit_summary_REMIND.parquet",
-        selected_fit=MI + "/A_10a_trace_supply_curves_selected_fit_REMIND.parquet",
-        script="scripts/run_a10b_plot_trace_supply_REMIND.py",
-        src="src/pre_processing/A_10b_trace_supply_curves_plots_REMIND.py",
-    output:
-        pdf=VIS + "/A_10_trace/A_10b_trace_supply_curves_plots_REMIND.pdf",
-    log:
-        "logs/a_10b_plot_trace_supply_REMIND.log"
-    shell:
-        "pixi run python scripts/run_a10b_plot_trace_supply_REMIND.py {input.aggregated} {input.fit} {input.selected_fit} {output.pdf} > {log} 2>&1"
-
-
-rule a_10b_plot_trace_supply_ATLAS:
-    """
-    Generate TRACE supply curve PDF plots by ATLAS region.
-    Dedicated workflow for ATLAS regions, mirroring the REMIND plotting stage with swapped axes
-    (LCOX_combined on x, production_Mt on y) and fit overlays only for hbi and combined.
-    """
-    input:
-        aggregated=PD + "/A_10_trace/A_10a_trace_supply_curves_aggregated_ATLAS.parquet",
-        fit=PD + "/A_10_trace/A_10a_trace_supply_curves_fit_summary_ATLAS.parquet",
-        selected_fit=MI + "/A_10a_trace_supply_curves_selected_fit_ATLAS.parquet",
-        script="scripts/run_a10b_plot_trace_supply_ATLAS.py",
-        src="src/pre_processing/A_10b_trace_supply_curves_plots_ATLAS.py",
-    output:
-        pdf=VIS + "/A_10_trace/A_10b_trace_supply_curves_plots_ATLAS.pdf",
-    log:
-        "logs/a_10b_plot_trace_supply_ATLAS.log"
-    shell:
-        "pixi run python scripts/run_a10b_plot_trace_supply_ATLAS.py {input.aggregated} {input.fit} {input.selected_fit} {output.pdf} > {log} 2>&1"
 
 
 # ============================================================================
@@ -1788,76 +1522,119 @@ rule a_7b_steel_iq_CO2_intensity:
         "--region-type {params.region_type} --route-group {params.route_group} > {log} 2>&1"
 
 
-rule a_11b_steel_iq_supply_curves:
+A11_BASELINE_ADJUSTMENT = (
+    config["steel_iq"]["projection"].get("capacity_basis", {}).get("baseline_adjustment", "worldsteel_floor")
+)
+
+
+rule a_11e_steel_iq_capacity_reconciliation:
     """
-    Fit WorldSteel-anchored supply curves (linear/exponential/sigma) from the merged Steel-iq
-    CSV, mirroring rule a_9b_gsct_supply_curves but sourced from Steel-iq instead of GSCT.
+    Per-country (iso3) reconciliation of the Steel-iq plant capacity (A_11a combined ladder,
+    reference scenario) against WorldSteel crude production (A_4 iso3), OECD capacity
+    (A_5f) and GEM capacity / new units (A_5e).
+    Writes the per-country plant factors A_11d applies (capacity_basis.baseline_adjustment
+    'country_reconciliation') and a per-region summary.
     """
     input:
-        steel_iq_csv=PD + "/A_11a_steel_iq/A_11a_steel_iq_supply_curves_{region_type}_{route_group}.csv",
-        worldsteel=lambda wildcards: MI + f"/A_4_steel_production_categorised_region_{wildcards.region_type}.parquet",
-        script="scripts/run_a11b_steel_iq_supply_curves.py",
-        src=["src/pre_processing/A_11b_steel_iq_supply_curves.py", "src/pre_processing/A_11_steel_iq_utils_curve_fitting.py"],
+        plants=PD + "/A_11a_steel_iq/A_11a_steel_iq_supply_curves_{region_type}_combined.csv",
+        worldsteel=PD + "/A_4_steel_production_iso3/A_4_steel_production_iso3_P01_crude.parquet",
+        oecd=PD + "/A_5_OECD_steel_capacity/OECD_steel_capacity_iso3.parquet",
+        gem=PD + "/A_5e_GEM_steel_capacity/A_5e_GEM_steel_capacity_iso3.parquet",
+        gem_units=PD + "/A_5e_GEM_steel_capacity/A_5e_GEM_steel_units.parquet",
+        script="scripts/run_a11e_steel_iq_capacity_reconciliation.py",
+        src=["src/pre_processing/A_11e_steel_iq_capacity_reconciliation.py"],
+    output:
+        countries=PD + "/A_11_steel_iq/A_11e_capacity_reconciliation_countries_{region_type}.parquet",
+        regions=PD + "/A_11_steel_iq/A_11e_capacity_reconciliation_regions_{region_type}.parquet",
     params:
         region_type="{region_type}",
-        route_group="{route_group}",
-    output:
-        points=PD + "/A_11a_steel_iq/A_11b_steel_iq_supply_curve_points_{region_type}_{route_group}.parquet",
-        params=MI + "/A_11b_steel_iq_supply_curve_params_{region_type}_{route_group}.parquet",
     log:
-        "logs/a_11b_steel_iq_supply_curves_{region_type}_{route_group}.log"
+        "logs/a_11e_steel_iq_capacity_reconciliation_{region_type}.log"
     shell:
-        "pixi run python scripts/run_a11b_steel_iq_supply_curves.py {input.steel_iq_csv} {input.worldsteel} "
-        "{output.points} {output.params} --region-type {params.region_type} --route-group {params.route_group} > {log} 2>&1"
+        "pixi run python scripts/run_a11e_steel_iq_capacity_reconciliation.py {input.plants} {input.worldsteel} "
+        "{input.oecd} {input.gem} {input.gem_units} {output.countries} {output.regions} "
+        "--region-type {params.region_type} > {log} 2>&1"
 
 
 def _a11d_capacity_inputs(wildcards):
-    """Extra A_11d inputs for steel_iq.projection.quantity_basis 'steel_iq_capacity' ({} otherwise)."""
+    """Extra A_11d inputs for steel_iq.projection.quantity_basis 'steel_iq_capacity' ({} otherwise);
+    the baseline correction input follows capacity_basis.baseline_adjustment."""
     if config["steel_iq"]["projection"].get("quantity_basis", "remind_production") != "steel_iq_capacity":
         return {}
     rt = wildcards.region_type
-    return {
+    inputs = {
         "cap_combined_csv": PD + f"/A_11a_steel_iq/A_11a_steel_iq_supply_curves_{rt}_combined.csv",
         "cap_a5b_raw": MI + f"/A_5b_{rt}_regional_dri_share_and_steel_demand.parquet",
         "cap_a5d_trace": PD + "/A_5d_REMIND_income_capped_trajectory/A_5d_capping_trace.parquet",
         "cap_available_scrap": PD + f"/A_6d_REMIND-MFA_available_scrap/A_6d_REMIND-MFA_available_scrap_{rt}.parquet",
-        "cap_worldsteel": MI + f"/A_4_steel_production_categorised_region_{rt}.parquet",
     }
+    if A11_BASELINE_ADJUSTMENT == "worldsteel_floor":
+        inputs["cap_worldsteel"] = MI + f"/A_4_steel_production_categorised_region_{rt}.parquet"
+    elif A11_BASELINE_ADJUSTMENT == "country_reconciliation":
+        inputs["cap_reconciliation"] = PD + f"/A_11_steel_iq/A_11e_capacity_reconciliation_countries_{rt}.parquet"
+    return inputs
 
 
 def _a11d_capacity_args(wildcards):
     i = _a11d_capacity_inputs(wildcards)
     if not i:
         return ""
-    return (
+    args = (
         f"--capacity-steel-iq-combined {i['cap_combined_csv']} --a5b-raw {i['cap_a5b_raw']} "
-        f"--a5d-trace {i['cap_a5d_trace']} --available-scrap {i['cap_available_scrap']} "
-        f"--worldsteel {i['cap_worldsteel']}"
+        f"--a5d-trace {i['cap_a5d_trace']} --available-scrap {i['cap_available_scrap']}"
     )
+    if "cap_worldsteel" in i:
+        args += f" --worldsteel {i['cap_worldsteel']}"
+    if "cap_reconciliation" in i:
+        args += f" --capacity-reconciliation {i['cap_reconciliation']}"
+    return args
+
+
+def _a11d_combined_method():
+    """steel_iq.projection.combined_method: merged_ladder (default) | plant_ladder | sum_of_fits;
+    the old boolean combined_from_parts: true still means sum_of_fits."""
+    proj = config["steel_iq"]["projection"]
+    method = proj.get("combined_method")
+    if method is None:
+        method = "sum_of_fits" if proj.get("combined_from_parts", False) else "merged_ladder"
+    if method not in ("merged_ladder", "plant_ladder", "sum_of_fits"):
+        raise ValueError(f"steel_iq.projection.combined_method: unknown {method!r}")
+    return method
 
 
 def _a11d_combined_parts(wildcards):
-    """combined with steel_iq.projection.combined_from_parts: the fossil_unabated + scrap_eaf
-    selected fits it is summed from ([] otherwise)."""
-    if wildcards.route_group != "combined" or not config["steel_iq"]["projection"].get("combined_from_parts", False):
+    """combined with combined_method merged_ladder / sum_of_fits: the fossil_unabated + scrap_eaf
+    selected fits (and, for merged_ladder, their A_11a CSVs) it is built from ([] otherwise)."""
+    method = _a11d_combined_method()
+    if wildcards.route_group != "combined" or method == "plant_ladder":
         return []
-    return [
-        f"data/model_inputs/A_11d_steel_iq_supply_curve_selected_fit_{wildcards.region_type}_{g}.parquet"
+    rt = wildcards.region_type
+    parts = [
+        f"data/model_inputs/A_11d_steel_iq_supply_curve_selected_fit_{rt}_{g}.parquet"
         for g in ("fossil_unabated", "scrap_eaf")
     ]
+    if method == "merged_ladder":
+        parts += [
+            PD + f"/A_11a_steel_iq/A_11a_steel_iq_supply_curves_{rt}_{g}.csv"
+            for g in ("fossil_unabated", "scrap_eaf")
+        ]
+    return parts
 
 
 def _a11d_combined_parts_args(wildcards):
     parts = _a11d_combined_parts(wildcards)
-    return f"--combined-from-parts {parts[0]} {parts[1]}" if parts else ""
+    if not parts:
+        return ""
+    if _a11d_combined_method() == "merged_ladder":
+        return "--merged-ladder " + " ".join(parts)
+    return f"--combined-from-parts {parts[0]} {parts[1]}"
 
 
 rule a_11d_steel_iq_supply_curve_selection:
     """
     Fit all 8 candidate functional forms (zero-anchored, no WorldSteel/A_4 stretch) from the
     merged Steel-iq CSV, select the best one per the user's hierarchy of preferences, and build
-    REMIND/ATLAS future-year projected curves (remind.default[0] scenario, via A_5b). Independent
-    of rule a_11b_steel_iq_supply_curves -- does not read or modify its output.
+    REMIND/ATLAS future-year projected curves (remind.default[0] scenario, via A_5b).
     """
     input:
         # A_11d-only target groups (e.g. total) read the plants of their mapped A_11a route group
@@ -1881,12 +1658,14 @@ rule a_11d_steel_iq_supply_curve_selection:
             )
         ),
         script="scripts/run_a11d_steel_iq_supply_curve_selection.py",
-        src=["src/pre_processing/A_11d_steel_iq_supply_curve_selection.py", "src/pre_processing/A_11_steel_iq_utils_curve_fitting.py"],
+        src=["src/pre_processing/A_11d_steel_iq_supply_curve_selection.py", "src/pre_processing/A_11_steel_iq_utils_curve_fitting.py",
+             "src/pre_processing/A_11e_steel_iq_capacity_reconciliation.py"],
         # MIC3 shifts + the iso3 -> REMIND mapping that selects the shifted plants
         mic3=[MIC3_DELTAS, PD + "/Remind_H12_unm49_iso3_region_mapping.csv"] if MIC3_ENABLED else [],
-        # quantity_basis steel_iq_capacity only: A_11a combined, A_5b raw, A_5d trace, A_6d, A_4
+        # quantity_basis steel_iq_capacity only: A_11a combined, A_5b raw, A_5d trace, A_6d, and per
+        # capacity_basis.baseline_adjustment either A_11e (country_reconciliation) or A_4 (worldsteel_floor)
         capacity=lambda wildcards: list(_a11d_capacity_inputs(wildcards).values()),
-        # combined_from_parts: combined = horizontal sum of these two selected fits
+        # combined_method merged_ladder / sum_of_fits: the part fits (+ part A_11a CSVs)
         combined_parts=_a11d_combined_parts,
     params:
         region_type="{region_type}",
@@ -1931,56 +1710,3 @@ rule a_12a_mic3_steel_costs:
     shell:
         "pixi run python scripts/run_a12a_mic3_steel_costs.py --input-dir {params.input_dir} "
         "--output-dir {params.output_dir} > {log} 2>&1"
-
-
-rule a_11c_steel_iq_supply_curves_plots:
-    """
-    Generate Steel-iq supply curve PDF plots by region, one PDF per mode, mirroring
-    a_9c_gsct_supply_curves_plots.
-    """
-    input:
-        points=PD + "/A_11a_steel_iq/A_11b_steel_iq_supply_curve_points_{region_type}_{route_group}.parquet",
-        params=MI + "/A_11b_steel_iq_supply_curve_params_{region_type}_{route_group}.parquet",
-        script="scripts/run_a11c_steel_iq_supply_curves_plots.py",
-        src="src/pre_processing/A_11c_steel_iq_supply_curves_plots.py",
-    params:
-        region_type="{region_type}",
-    output:
-        pdf_dir=directory(VIS + "/A_11a_steel_iq/A_11c_steel_iq_supply_curves_{region_type}_{route_group}_plots"),
-    log:
-        "logs/a_11c_steel_iq_plots_{region_type}_{route_group}.log"
-    shell:
-        "pixi run python scripts/run_a11c_steel_iq_supply_curves_plots.py {input.points} {input.params} {output.pdf_dir} --region-type {params.region_type} > {log} 2>&1"
-
-
-# ============================================================================
-# UTILITY RULES
-# ============================================================================
-
-rule clean:
-    """Remove all output files and logs."""
-    params:
-        pd=PD, mi=MI, logs=LOGS,
-    shell:
-        """
-        rm -rf {params.pd}/*
-        rm -rf {params.mi}/*
-        rm -rf {params.logs}/
-        """
-
-rule clean_logs:
-    """Remove logs only."""
-    params:
-        logs=LOGS,
-    shell:
-        """
-        rm -rf {params.logs}/
-        """
-
-rule dag:
-    """Generate a visualization of the workflow DAG."""
-    shell:
-        """
-        snakemake --dag | dot -Tpng > workflow_dag.png
-        echo "DAG saved to workflow_dag.png"
-        """

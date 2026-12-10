@@ -338,3 +338,16 @@ class TestFlatLadderCurve:
             kx = row.exp_rate * row.max_supply_Mt
             assert kx == pytest.approx(k)
             assert row.exp_scale * np.expm1(kx) / kx == pytest.approx(100.0)  # mean = ladder price
+
+
+def test_merged_ladder_points_stretches_each_part_and_pools_by_price():
+    fossil = pd.DataFrame(
+        {"total_cost_eur_per_t": [400.0, 500.0], "steel_iq_cumulative_supply_Mt": [1.0, 2.0]}
+    )
+    scrap = pd.DataFrame(
+        {"total_cost_eur_per_t": [450.0, 500.0], "steel_iq_cumulative_supply_Mt": [1.0, 4.0]}
+    )
+    # fossil stretched 2 -> 4 Mt (x2), scrap 4 -> 2 Mt (x0.5)
+    x, y = A11D.merged_ladder_points([fossil, scrap], [4.0, 2.0])
+    np.testing.assert_allclose(x, [0.0, 2.0, 2.5, 6.0])
+    np.testing.assert_allclose(y, [400.0, 400.0, 450.0, 500.0])

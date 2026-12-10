@@ -12,7 +12,7 @@
 # 1. DATA PATH ROOTS
 # ============================================================================
 # The roots below are the ONLY place path locations are configured. Every named
-# dataset path (BACI, UNCTAD, WorldSteel, TRACE, GSCT, REMIND, MFA, CBAM/ETS ...)
+# dataset path (BACI, UNCTAD, WorldSteel, TRACE, Steel-iq, REMIND, MFA, CBAM/ETS ...)
 # is composed from these roots in config/paths.py -- the single source of truth
 # imported by the Snakefile and all scripts.
 #
@@ -21,16 +21,15 @@
 # (it takes precedence over the value here). Each relocatable root has one env var:
 #   ATLAS_RAW_DATA    -> raw_data     e.g.  setx ATLAS_RAW_DATA "Q:\ATLAS_raw_data"
 #   ATLAS_CBAM_DATA   -> cbam_data    (defaults to "<ATLAS_RAW_DATA>/CBAM_data" when unset)
-#   ATLAS_TRADE_REPO  -> atlas_trade_repo  (sibling repo receiving model_inputs copies)
+#   ATLAS_TRADE_REPO  -> atlas_trade_repo  (model repo receiving copies of the model inputs)
 #   Linux/macOS:  export ATLAS_RAW_DATA=/mnt/atlas_raw_data
 paths:
   raw_data: "data/raw_data"
   cbam_data: "data/cbam_data"
   processed_data: "data/processed_data"
   model_inputs: "data/model_inputs"
-  visualisation: "data/data_visualisation"
   logs: "logs"
-  atlas_trade_repo: "../ATLAS-Trade"
+  atlas_trade_repo: "../ATLAS-Trade-public"
 
 # ============================================================================
 # 2. YEARS & ECONOMICS (from original definitions.py section 2)
@@ -353,19 +352,6 @@ worldsteel_composites:
   # Tubular products
   P23_tubular: ["P24_seamless-tubes", "P25_welded-tubes"]
   NA_flw: ["NA_coldrolled_flat", "NA_coldrolled_long", "NA_wire"] # all flat, long and wire products that are not included in the WorldSteel product definitions and thus should not be counted in the trade to worldsteel mapping
-  
-  # Trade categories
-  
-worldsteel_trade_composites:
-  T01_02_finished: ["T05_06_longprod", "T07_08_flatprod", "T09_10_tubeprod"]
-  T03_04_ingots: ["P03_ccast", "P02_ingots"]
-  T05_06_longprod: ["P09_hotrolled_long", "NA_coldrolled_long", "NA_wire"]
-  T07_08_flatprod: ["P10_hotrolled_flat", "NA_coldrolled_flat", "P20_tinmill", "P21_othersheet_metcoat", "P22_othersheet_nonmetcoat"]
-  T09_10_tubeprod: ["P23_tubular"]
-  T11_12_pigiron: ["P26_pigiron"]
-  T13_14_driron: ["P27_driron"]
-  T15_16_ironore: ["P28_ironore"]
-  T17_18_scrap: ["NA_scrap"]
 
 # Mapping of HS6 codes to WorldSteel product categories
 # Used by categorisation rules and analysis
@@ -533,10 +519,10 @@ outlier_correction:
   materiality_floor_usd_thousand: 500    # min raw trade value (v, thousand USD) to be correction-eligible
 
 # ============================================================================
-# A_3D2 / A_3E2 CROSS-COUNTRY CHECK (p_ratio_t / p_ratio_c) -- the heart of filtering
+# A_3D2 CROSS-COUNTRY CHECK (p_ratio_t / p_ratio_c) -- the heart of filtering
 # ============================================================================
-# Replaces A_3d2's / A_3e2's own Pass-1 screen (src/pre_processing/
-# A_3d2_cross_country_correction.py, A_3e2_cross_country_correction.py). A row only
+# Replaces A_3d2's own Pass-1 screen (src/pre_processing/
+# A_3d2_cross_country_correction.py). A row only
 # becomes a candidate at all if BOTH:
 #   p_ratio_t (temporal -- today's existing price_ratio, a series vs. its own history
 #              across years) > p_ratio_t_threshold, AND
@@ -553,97 +539,6 @@ outlier_correction_cross_country_A3d:
   p_ratio_c_threshold: 100.0
   min_reference_countries: 10
 
-outlier_correction_cross_country_A3e:
-  p_ratio_t_threshold: 100.0
-  p_ratio_c_threshold: 100.0
-  min_reference_countries: 10
-
-# ============================================================================
-# A_3E1 / A_3F1 RESIDUAL-OUTLIER SCAN (side report, after A_3d2/A_3e correction)
-# ============================================================================
-# After a_3e_categorisation / a_3f_regional_aggregation are rebuilt from A_3d2-corrected
-# data, these two side-report stages (src/pre_processing/A_3e1_residual_outlier_scan.py,
-# A_3f1_residual_outlier_scan.py) flag any row/cell STILL exceeding ALL FOUR: p_ratio_t
-# (temporal) > p_ratio_t_threshold, p_ratio_c (cross-country) > p_ratio_c_threshold, v_raw
-# > v_materiality_floor_usd_thousand, q_raw > q_materiality_floor_tonnes -- independent of
-# the corrected=True/False outcome further upstream. Never writes to production
-# directories. Kept as two separate sections (not shared with each other or with the
-# outlier_correction_cross_country_A3d/A3e sections above) since A_3f needs extra
-# region-level keys A_3e doesn't, and the correction stage's gates are a different
-# concern from this report's thresholds even though the numbers start identical.
-residual_outlier_scan_A3e:
-  p_ratio_t_threshold: 100.0
-  p_ratio_c_threshold: 100.0
-  v_materiality_floor_usd_thousand: 500
-  q_materiality_floor_tonnes: 1000
-
-residual_outlier_scan_A3f:
-  p_ratio_t_threshold: 100.0
-  p_ratio_c_threshold: 100.0
-  v_materiality_floor_usd_thousand: 500
-  q_materiality_floor_tonnes: 1000
-  p_ratio_c_min_reference_countries: 10   # region-level min combined distinct-region count
-  region_types: ["REMIND", "ATLAS"]
-
-  p_ratio_c_min_reference_countries: 10  # min combined distinct-region count for p_ratio_c to be defined
-    # at the region level (A_3f_outlier_scan.py). Informational only here -- unlike the
-    # bottom-up A_3d2/A_3e2 gates, p_ratio_c does NOT affect which A_3f cells get flagged;
-    # it is only computed and carried through to A_manual_review_queue.csv (as
-    # source_p_ratio_t / source_p_ratio_c) so a human reviewer can see both signals.
-
-# Trade-specific mapping
-hs_to_worldsteel_trade_map:
-  finished: "T01_02_finished"
-  longprod: "T05_06_longprod"
-  flatprod: "T07_08_flatprod"
-  tubeprod: "T09_10_tubeprod"
-  ingots: "T03_04_ingots"
-  pigiron: "T11_12_pigiron"
-  driron: "T13_14_driron"
-  ironore: "T15_16_ironore"
-  scrap: "T17_18_scrap"
-
-# ============================================================================
-# 6. PRODUCT HIERARCHY (from original definitions.py section 5)
-# ============================================================================
-
-# P category hierarchy for regression analysis
-# Maps high-level products to their component products
-p_hierarchy:
-  P01: [P02, P03, P04]  # Crude: ingots, ccast, licast
-  P08: [P09, P10]  # Hotrolled: long + flat
-  P09: [P11, P12, P13, P14, P15, P16]  # Hotrolled long
-  P10: [P17, P18, P19, P20, P21, P22]  # Hotrolled flat
-  P23: [P24, P25]  # Tubular: seamless + welded
-
-# P category descriptions for reference
-p_category_names:
-  P01: crude
-  P02: ingots
-  P03: ccast
-  P04: licast
-  P08: hotrolled
-  P09: hotrolled_long
-  P10: hotrolled_flat
-  P11: tracks
-  P12: heavysec
-  P13: lightsec
-  P14: rebar
-  P15: hotrollnonrebar
-  P16: wirerod
-  P17: hotrolledplate
-  P18: hotrolledcoil
-  P19: elsheet
-  P20: tinmill
-  P21: othersheet_metcoat
-  P22: othersheet_nonmetcoat
-  P23: tubular
-  P24: seamless-tubes
-  P25: welded-tubes
-  P26: pigiron
-  P27: driron
-  P28: ironore
-
 # ============================================================================
 # 8. TRACE CONFIGURATION
 # ============================================================================
@@ -653,22 +548,6 @@ trace:
   default_year: 2030
   fallback_year: 2050
   ore_cost_EUR_per_t: 154.23  # 97 EUR/t Fe content * 1.59 t ore per t Fe; shared by REMIND and ATLAS TRACE workflows
-
-# ============================================================================
-# 9. GSCT CONFIGURATION
-# ============================================================================
-
-gsct:
-  # input excel -> config/paths.py GSCT_INPUT_EXCEL
-  # Model years to pull from the workbook's "Detailed Data" sheet (2015-2021 available).
-  # Each year gets its own GSCT price/capacity curve; A_9a fails loudly if a listed year
-  # is missing from the raw data.
-  years: [2015, 2016, 2017, 2018, 2019, 2020, 2021]
-  category: "P01_crude"
-  qmax_multiplier: 1.20
-  # WorldSteel q_max anchor is independent of the GSCT year: "production_max" uses the
-  # max production across all WorldSteel years, the same anchor for every GSCT year.
-  qmax_source: "production_max"
 
 # ============================================================================
 # 9b. STEEL-IQ GREY SUPPLY CURVES CONFIGURATION
@@ -681,11 +560,7 @@ steel_iq:
     fossil_unabated: ["fossil_unabated"]
     scrap_eaf: ["scrap_eaf"]
     combined: ["fossil_unabated", "scrap_eaf"]
-  category: "P01_crude"
-  qmax_multiplier: 1.20
-  qmax_source: "production_max"
-  # A_11d: future-year projection settings (zero-anchored best-fit selection pipeline, separate
-  # from the WorldSteel/A_4-anchored fit above). The growth scenario itself is *not* set here --
+  # A_11d: future-year projection settings (zero-anchored best-fit selection). The growth scenario itself is *not* set here --
   # it's read from remind.default[0] below, so changing that one key changes both.
   projection:
     # which Steel-iq scenarios' curves get stretched into future years -- each keeps its own
@@ -711,6 +586,11 @@ steel_iq:
       - "combined_iron25_coal50"
       - "combined_iron37_5_coal75"
       - "combined_iron50_coal100"
+      # mu_75/85/95: Steel-iq run remind_mfa_carbon_price_zero_2025_2027 with minimum plant
+      # utilisation 0.75 / 0.85 / 0.95 (2026 curves; from the steel-iq-v3 output, 2026-12-08)
+      - "baseline_2026_mu_75"
+      - "baseline_2026_mu_85"
+      - "baseline_2026_mu_95"
     years: [2030, 2035, 2040, 2045, 2050]
     route_group_to_a5b_column:
       # `combined` = fossil_unabated + scrap_eaf Steel-iq plants (no DRI-H2/DRI-NG), so its target
@@ -730,12 +610,16 @@ steel_iq:
     # demand incl. REMIND's DRI share.
     target_groups:
       total: "combined"
-    # A_11d `combined`: true = horizontal sum of the fitted fossil_unabated + scrap_eaf curves of
-    # each scenario/region/year, refitted to one exp/power curve (quantity max = fossil + scrap max;
-    # the combined quantity target and MIC3 shift are then unused). The sum is not convex, so the
-    # convex refit can still lie above a part (tested 2026-11-25: no improvement for ATLAS).
-    # false = fit the combined plant ladder with its own target. `total` is not affected.
-    combined_from_parts: false
+    # How A_11d builds the `combined` curves (`total` is not affected):
+    #   "merged_ladder" -- per scenario/region/year, the fossil_unabated and scrap_eaf plant ladders
+    #                      (A_11e-scaled), each stretched to its own A_11d max, are pooled by price
+    #                      and refitted (free selection); combined max = fossil + scrap max. Regions
+    #                      with one route only and MIC3 tracks keep the plant-ladder fit.
+    #   "plant_ladder"  -- fit the combined plant ladder with its own quantity target.
+    #   "sum_of_fits"   -- horizontal sum of the fitted fossil_unabated + scrap_eaf curves, refitted
+    #                      (the sum is not convex, so the refit can lie above a part; tested
+    #                      2026-11-25: no improvement for ATLAS). Was `combined_from_parts: true`.
+    combined_method: "merged_ladder"
     # A_5d caps the income-group CAGR of three columns -- non_dri_steel_demand_mt (combined),
     # BF_BOF (fossil_unabated) and SCRAP_EAF (scrap_eaf) -- against GEM capacity bounds (see
     # income_cagr_cap below); every other column stays REMIND-raw. true = use A_5d's files;
@@ -750,10 +634,45 @@ steel_iq:
     quantity_basis: "steel_iq_capacity"
     # Only used with quantity_basis "steel_iq_capacity" (A_11d build_capacity_plan):
     capacity_basis:
-      # Baseline floor: a region's Steel-iq total capacity is raised to its max WorldSteel (A_4)
-      # production over these years when below it; the route curves are scaled by the same factor.
+      # Correction of the Steel-iq baseline capacity before the curves are fitted:
+      #   "country_reconciliation" -- per-country (iso3) reconciliation of the plant ladder against
+      #                               WorldSteel production, OECD and GEM capacity (A_11e, see
+      #                               country_reconciliation below); plant capacities are scaled
+      #                               before A_11d builds its ladders.
+      #   "worldsteel_floor"       -- old rule: a region's total raised to its max WorldSteel
+      #                               production over worldsteel_floor_years (routes scaled alike).
+      #   "none"                   -- Steel-iq capacity as exported.
+      baseline_adjustment: "country_reconciliation"
+      # Baseline floor ("worldsteel_floor" only): a region's Steel-iq total capacity is raised to
+      # its max WorldSteel (A_4) production over these years when below it.
       worldsteel_floor_years: [2022, 2023, 2024]
+      # WorldSteel category for the floor and for P_c of the country reconciliation
       worldsteel_category: "P01_crude"
+      # "country_reconciliation" only (A_11e). Per country: P = max WorldSteel production over
+      # production_years, S = Steel-iq capacity of the reference ladder, O / G = max OECD / GEM
+      # capacity from the first production year to the latest year, N = GEM capacity of operating units started in the last new_unit_years years.
+      #   under (S < P/u_max): K = max(P/u_max, min(max(O, G), P/u_ref))
+      #   idle  (S > P/u_min): K = min(S, P/u_ref + N)       [idle_rule "squeeze"]
+      #                        K = S                          [idle_rule "keep", or iso3 listed in
+      #                                                        keep_steel_iq_iso3]
+      #   steel_iq_share_iso3 {iso3: share}: K = share * S (overrides the rules above)
+      #   otherwise, or no WorldSteel row: K = S
+      # Plants of c are scaled by K/S; K of countries without plants is spread over the whole
+      # ladder of their region (every plant x (1 + A_r / K_r)). Factors fixed from the reference
+      # ladder, applied to all scenarios and years.
+      country_reconciliation:
+        # plant list the country factors are derived from (applied to every scenario)
+        reference_scenario: "baseline_2026_mu_85"
+        reference_year: 2026
+        production_years: [2022, 2023, 2024]
+        u_ref: 0.78   # world utilisation 2022 (WorldSteel production / OECD capacity)
+        u_max: 0.95
+        u_min: 0.50
+        new_unit_years: 2
+        idle_rule: "squeeze"
+        # idle but kept at Steel-iq capacity: low 2022-24 output (energy prices, market), plants exist
+        keep_steel_iq_iso3: ["VEN", "MAR", "QAT", "GRC", "BGR", "BIH", "AZE", "TUN", "PRK"]
+        steel_iq_share_iso3: {"SYR": 0.5}
       # Scrap-EAF target per period: "level" = REMIND's raw scrap growth AND at least REMIND's raw
       # SCRAP_EAF level that year; "growth" = REMIND's raw scrap growth only.
       scrap_target: "level"
@@ -822,14 +741,14 @@ remind:
   denominator_variable: "Production|Industry|Steel"
 
 # ============================================================================
-# 10a. STEEL CAPACITY DATA (A_5e GEM; OECD in helper/A_5_OECD)
+# 10a. STEEL CAPACITY DATA (A_5e GEM, A_5f OECD)
 # ============================================================================
 # Raw steelmaking-capacity sources, processed to REMIND-12 / ATLAS-27 regions with yearly and
 # rolling 5-year growth rates. The GEM series (A_5e) feeds the income-group CAGR caps (section 10b).
-# The OECD series has no BOF/EAF split and is comparison-only: it is not a Snakemake stage any more
-# (formerly a pipeline stage) but is processed by helper/A_5_OECD/run_oecd_capacity.py, which reads this key.
+# The OECD series (A_5f, ISO3 level only) has no BOF/EAF split; A_11e uses it as a capacity
+# reference next to GEM.
 oecd_capacity:
-  # input directory -> config/paths.py OECD_STEEL_CAPACITY (read by helper/A_5_OECD only)
+  # input directory -> config/paths.py OECD_STEEL_CAPACITY
   # OECD data explorer download of dataflow OECD.STI.SIP DSD_STEEL_CAPACITY@DF_CRUDE_STEEL
   # (EQUIPMENT = _T total, Millions of tonnes, annual). Rename the download to this file name.
   file: "OECD_crude_steel_capacity.csv"
@@ -981,20 +900,3 @@ ets:
   # Bounds to include (LOW, MID, HIGH, MAX, MIN, etc.)
   # Will be filtered from the source data
   bounds: ["LOW", "MID", "HIGH", "MAX", "MIN"]
-
-# ============================================================================
-# 14. EXECUTION AND PERFORMANCE
-# ============================================================================
-
-max_threads: 4
-# log directory -> config/paths.py LOGS (paths.logs)
-
-# Resource allocation per rule
-resources:
-  mem_mb: 4000
-
-# Debugging and logging
-verbose: false
-keep_temp: false
-
-

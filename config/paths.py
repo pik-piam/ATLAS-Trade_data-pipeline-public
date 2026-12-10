@@ -10,15 +10,15 @@ Precedence for each *relocatable* root: environment variable > `config.yaml`
 Relocatable roots (`RAW_DATA`, `CBAM_DATA`, `ATLAS_TRADE`) are exposed as absolute
 `Path`s when overridden, so the (large) source datasets can live outside the repo
 (e.g. on a network drive). In-repo roots (`PROCESSED_DATA`, `MODEL_INPUTS`,
-`VISUALISATION`, `LOGS`) stay repo-relative so the Snakemake DAG cache and the DVC
-lock signatures are preserved; use their `*_REL` string forms at Snakemake
-boundaries.
+`LOGS`) stay repo-relative so the Snakemake DAG cache is preserved; use their
+`*_REL` string forms at Snakemake boundaries.
 
 Env vars:
   ATLAS_RAW_DATA    -> RAW_DATA        (e.g. Q:\\ATLAS_raw_data)
   ATLAS_CBAM_DATA   -> CBAM_DATA       (defaults to <RAW_DATA>/CBAM_data when only
                                         ATLAS_RAW_DATA is set)
-  ATLAS_TRADE_REPO  -> ATLAS_TRADE     (sibling repo receiving model_inputs copies)
+  ATLAS_TRADE_REPO  -> ATLAS_TRADE     (model repo receiving model_inputs copies;
+                                        default ../ATLAS-Trade-public)
 """
 
 import os
@@ -60,7 +60,7 @@ def _root(env_var, cfg_key, default_rel) -> Path:
 
 
 def _in_repo(cfg_key, default_rel):
-    """In-repo root: repo-relative POSIX string default (kept out of env for DAG/DVC stability)."""
+    """In-repo root: repo-relative POSIX string default (kept out of env for DAG stability)."""
     return str(_cfg.get(cfg_key) or default_rel).replace("\\", "/")
 
 
@@ -75,24 +75,22 @@ else:
     CBAM_DATA = _resolve(_cfg.get("cbam_data") or "data/cbam_data")
 
 # Sibling repo: keep the default relative (POSIX) so output strings stay
-# "../ATLAS-Trade/..." (DVC/DAG safe); absolute only when the env var is set.
+# "../ATLAS-Trade-public/..." (DAG safe); absolute only when the env var is set.
 _atlas_env = os.environ.get("ATLAS_TRADE_REPO")
 if _atlas_env:
     ATLAS_TRADE = _resolve(_atlas_env)
 else:
-    ATLAS_TRADE = Path(_cfg.get("atlas_trade_repo") or "../ATLAS-Trade")
+    ATLAS_TRADE = Path(_cfg.get("atlas_trade_repo") or "../ATLAS-Trade-public")
 # folder in which ATLAS-Trade reads its model inputs (exact case: Linux is case-sensitive)
 ATLAS_TRADE_MODEL_INPUTS = ATLAS_TRADE / "data" / "model_inputs"
 
 # --- in-repo roots (repo-relative string + absolute Path sibling) ----------
 PROCESSED_DATA_REL = _in_repo("processed_data", "data/processed_data")
 MODEL_INPUTS_REL = _in_repo("model_inputs", "data/model_inputs")
-VISUALISATION_REL = _in_repo("visualisation", "data/data_visualisation")
 LOGS_REL = _in_repo("logs", "logs")
 
 PROCESSED_DATA = REPO_ROOT / PROCESSED_DATA_REL
 MODEL_INPUTS = REPO_ROOT / MODEL_INPUTS_REL
-VISUALISATION = REPO_ROOT / VISUALISATION_REL
 LOGS = REPO_ROOT / LOGS_REL
 
 # --- named datasets (the ONLY place path fragments live) -------------------
@@ -104,7 +102,6 @@ OECD_ITIC_BULK = RAW_DATA / "OECD_ITIC2026_bulkfile.csv"
 WORLDSTEEL = RAW_DATA / "World_Steel"
 TRACE_INPUT = RAW_DATA / "TRACE_supply_curves_steel_hbi"
 STEEL_IQ_INPUT = RAW_DATA / "Steel-iq_cost_curves"
-GSCT_INPUT_EXCEL = RAW_DATA / "gsct" / "GSCT_March_2022.xlsx"
 REMIND_INPUT = RAW_DATA / "REMIND_steel_demands"
 REMIND_MR_DRIVERS = RAW_DATA / "REMIND_MR_DRIVERS"
 MIC3_INPUT = RAW_DATA / "MIC3"
@@ -118,6 +115,9 @@ else:
 CBAM_CO2 = CBAM_DATA / "CO2_steel_intensities_CBAM_benchmarks.csv"
 ETS_PRICE = CBAM_DATA / "EU-ETS-price_projections.xlsx"
 ETS_CBAM_FACTOR = CBAM_DATA / "free-allocations-cbam-factor.xlsx"
+
+# REMIND H12 region mapping (raw input of A_1; also copied to the model inputs).
+REGION_MAP_H12_RAW = RAW_DATA / "regionmappingH12.csv"
 
 # Region mapping written into processed_data by A_1 (consumed by several modules).
 REGION_MAP_RAW = PROCESSED_DATA / "Remind_H12_unm49_iso3_region_mapping.csv"
