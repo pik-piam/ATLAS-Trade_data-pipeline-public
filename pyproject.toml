@@ -24,27 +24,15 @@ classifiers = [
 
 # dependencies: Install these when a user installs your package
 dependencies = [
-  "auto_mix_prep>=0.2.0",
-  "bwa>=1.1.1",
   "cet-units @ git+https://github.com/PhilippVerpoort/cet-units.git@v0.2.0",
-  "config>=0.5.1",
-  "country_converter>=1.3.2",
-  "fastparquet>=2025.12.0",
-  "gamspy>=1.19.2",
-  "geopandas>=1.1.2",
-  "ipython>=8.12.3",
-  "matplotlib>=3.10.8",
   "numpy>=2.4.2",
   "openpyxl>=3.1.5",
   "pandas>=2.3.3,<3.0.0",
   "pyarrow>=23.0.1",
   "pycountry>=24.6.1",
-  "pydeflate>=2.4.0",
-  "scikit-learn>=1.8.0",
+  "pyyaml>=6.0",
   "scipy>=1.14",
-  "seaborn>=0.13.2",
   "snakemake>=9.18.2",
-  "xlrd>=2.0.2",
 ]
 
 [project.urls]
@@ -94,32 +82,20 @@ docs = { features = ["docs"], solve-group = "default" }
 [tool.pixi.tasks]
 # All invoked as `python -m snakemake` (not the `snakemake` console-script exe) since the
 # pip-generated exe launcher can get blocked by AV/EDR "Access is denied" errors on some
-# Windows machines right after install — same issue as the docs tasks below.
+# Windows machines right after install -- same issue as the docs tasks below.
 
 # Dry run: show what would execute without running anything
 dry-run = "python -m snakemake --dry-run"
 
-# Run the full workflow
-run = "python -m snakemake --cores all"
+# Run the full workflow.
+# --resources network_io=2 caps concurrent reads of raw files off a network share (see rules
+# tagged `resources: network_io=1` in Snakefile) to avoid saturating shared bandwidth when many
+# large-file jobs (BACI, OECD bulk, UNCTAD transport, etc.) are scheduled at once.
+run = "python -m snakemake --cores all --resources network_io=2"
 
-# Run individual early-stage rules
-run-a1 = "python -m snakemake a_1_region_mapping --cores 1"
-run-a2 = "python -m snakemake a_2_baci_filtering --cores 1"
-run-a3a = "python -m snakemake a_3a_unctad_filtering --cores 1"
-run-a3b = "python -m snakemake a_3b_unctad_steel_filtering --cores 1"
-run-a3c = "python -m snakemake a_3c_unctad_aggregation --cores 1"
-run-a3d = "python -m snakemake a_3d_baci_unctad_merge --cores 1"
-run-a3e = "python -m snakemake a_3e_categorisation --cores 1"
-run-a3f = "python -m snakemake a_3f_regional_aggregation --cores 1"
-run-a4 = "python -m snakemake a_4_worldsteel_regional_aggregation --cores 1"
-
-# Visualization (requires Graphviz `dot` on PATH)
-dag = "python -m snakemake --dag | dot -Tpng > workflow_dag.png && echo DAG saved to workflow_dag.png"
-rulegraph = "python -m snakemake --rulegraph | dot -Tpng > workflow_rules.png && echo Rule graph saved to workflow_rules.png"
-
-# Cleanup
-clean = "python -m snakemake clean"
-clean-logs = "python -m snakemake clean_logs"
+# Workflow graphs (require Graphviz `dot` on PATH)
+dag = "python -m snakemake --dag | dot -Tpng > workflow_dag.png"
+rulegraph = "python -m snakemake --rulegraph | dot -Tpng > workflow_rules.png"
 
 [tool.pixi.feature.docs.tasks]
 # Invoked as a Python module (not the `mkdocs` console-script exe) since the
