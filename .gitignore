@@ -1,6 +1,7 @@
-# Ignore raw, processed and old data files
+# Ignore raw, processed and model-input data (derived from licensed raw data)
 data/raw_data/
 data/processed_data/*
+data/model_inputs/
 data/old_data/
 data/data_visualisation/
 

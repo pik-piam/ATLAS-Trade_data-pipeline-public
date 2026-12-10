@@ -1,0 +1,8 @@
+exp_iso3,imp_iso3,k,year,hs_chapter,category,q,v,source_exp_region,source_imp_region,source_region_type,q_manual,v_manual,reviewer,review_date,review_notes
+USA,IND,720310,2020,72,driron,59607,36,USA,IND,REMIND,695.07,36,philipho,20260818, https://wits.worldbank.org/trade/comtrade/en/country/USA/year/2020/tradeflow/Exports/partner/ALL/product/720310
+USA,IND,720390,2020,72,driron,50.105,234.64,USA,IND,REMIND,220,234.6,philipho,20260818,https://wits.worldbank.org/trade/comtrade/en/country/USA/year/2020/tradeflow/Exports/partner/ALL/product/720390
+CAN,FRA,720310,2016,72,driron,62000,2603.815,CAZ,EUR,REMIND,6200,2603.815,philipho,20260818,https://wits.worldbank.org/trade/comtrade/en/country/CAN/year/2016/tradeflow/Exports/partner/ALL/product/720310
+CAN,EGY,720719,2013,72,HS72_core,20731458.47,30041.073,CAZ,MEA,REMIND,20731.5,30041.073,philipho,20260818,https://wits.worldbank.org/trade/comtrade/en/country/EGY/year/2013/tradeflow/Imports/partner/ALL/product/720719
+TUR,JAM,722810,2007,72,HS72_core,5077021.029,9973.748,NEU,LAM,REMIND,507702.1029,9973.748,philipho,20260818,https://wits.worldbank.org/trade/comtrade/en/country/JAM/year/2007/tradeflow/Imports/partner/ALL/product/722810
+CAN,EGY,720711,2012,72,HS72_core,7622678.016,3397.546,CAZ,MEA,REMIND,7622.678016,3397.546,philipho,20260819,https://wits.worldbank.org/trade/comtrade/en/country/CAN/year/2012/tradeflow/Exports/partner/ALL/product/720711
+PAK,ARE,721049,2009,72,HS72_core,479574.016,617.358,OAS,MEA,REMIND,479.574016,617.358,philipho,20260819,https://wits.worldbank.org/trade/comtrade/en/country/PAK/year/2009/tradeflow/Exports/partner/ALL/product/721049
