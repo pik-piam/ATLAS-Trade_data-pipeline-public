@@ -1,8 +1,0 @@
-{
-  "permissions": {
-    "allow": [
-      "Bash(rm -f config/__pycache__/*.pyc)",
-      "Bash(rm -f src/pre_processing/__pycache__/*.pyc)"
-    ]
-  }
-}
