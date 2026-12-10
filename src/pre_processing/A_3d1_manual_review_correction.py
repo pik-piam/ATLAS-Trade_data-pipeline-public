@@ -1,13 +1,10 @@
 """
 A_3d1_manual_review_correction: applies a small, hand-curated set of confirmed BACI
-data-entry fixes (data/processed_data/A_3d1_manually_reviewed/A_3d1_manual_reviewed_outliers.csv
--- one row per (exp_iso3, imp_iso3, k, year), sourced by hand from WITS/Comtrade) onto raw A_3d,
-producing a same-schema, same-filename-template A_3d substitute directory.
+data-entry fixes (data/processed_data/A_3d1_manually_reviewed/A_3d1_manual_reviewed_outliers_HS{hs}.csv
+-- one row per (exp_iso3, imp_iso3, k, year), sourced by hand from WITS/Comtrade) onto raw A_3d.
 
-Test-pipeline building block: read-only against production A_3d_merged_trade/, writes only to a
-new A_3d1_manually_corrected_trade/ directory (see scripts/run_a3d1_manual_review_test_pipeline.py
-for the full chain -- A_3d1 correction -> A_3e categorisation -> A_3e2 cross-country correction ->
-top-down drilldown -- all pointed at this new directory instead of production A_3d).
+Applied in memory by rule a_3d2_cross_country_correction (see A_3d2_cross_country_correction.py)
+before the automated cross-country correction.
 """
 
 import sys

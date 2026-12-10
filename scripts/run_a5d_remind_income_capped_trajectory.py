@@ -18,7 +18,7 @@ Arguments:
     gdp_file: Path to REMIND_MR_DRIVERS/f_gdp.cs3r
     population_file: Path to REMIND_MR_DRIVERS/st_population.cs4r
     output_file: Path to output the capped trajectory parquet
-    output_file_ext: Path to external copy (e.g., ../ATLAS-Trade/data/model_inputs/)
+    output_file_ext: Path to external copy (e.g., ../ATLAS-Trade-public/data/model_inputs/)
     trace_output_file: Path to output the per-period capping diagnostic trace parquet
     available_scrap_file: (optional) A_6d REMIND available-scrap parquet; caps SCRAP_EAF after the
         income caps (config income_cagr_cap.scrap_availability_cap)

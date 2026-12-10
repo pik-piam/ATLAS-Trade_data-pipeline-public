@@ -16,7 +16,7 @@ Arguments:
     remind_file: Path to the A_5b REMIND regional parquet
     mfa_file: Path to the A_6 ISO3-level MFA parquet
     output_file: Path to output ATLAS-region parquet
-    output_file_ext: Path to external copy (e.g., ../ATLAS-Trade/data/model_inputs/)
+    output_file_ext: Path to external copy (e.g., ../ATLAS-Trade-public/data/model_inputs/)
     output_iso3_file: Path to the ISO3-level intermediate parquet (not mirrored externally)
 """
 

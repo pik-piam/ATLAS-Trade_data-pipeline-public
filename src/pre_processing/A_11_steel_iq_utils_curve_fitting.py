@@ -1,17 +1,14 @@
 # ============================================================================
 # Shared Steel-iq supply-curve fitting + best-fit selection
 # ============================================================================
-"""Curve-fitting and best-fit-selection utilities shared by A_11b (today's WorldSteel-anchored
-fitter, unchanged) and A_11d (the zero-anchored, multi-model, best-fit-selected + REMIND/ATLAS
-future-year-projection pipeline).
+"""Curve-fitting and best-fit-selection utilities of A_11d (the zero-anchored, multi-model,
+best-fit-selected + REMIND/ATLAS future-year-projection pipeline).
 
 Two independent pieces:
 
 1. `_prepare_steel_iq_prices` -- builds the (cumulative capacity Mt, price EUR/t) price ladder
    per (mode, region) from a merged Steel-iq CSV (A_11a's output), prepending a Mt=0 anchor point
-   at each group's own cheapest price. Relocated here from A_11b_steel_iq_supply_curves.py
-   verbatim (A_11b re-imports it from here, so its own behavior is unchanged) so A_11d can reuse
-   it without duplicating it a third time.
+   at each group's own cheapest price.
 
 2. Eight candidate functional forms (ols, exp, power, sigmoid -- each "free", all parameters fit,
    and "anchored", constrained to pass exactly through (Mt=0, y0) where y0 is the curve's own
@@ -61,7 +58,7 @@ import pandas as pd
 from scipy.optimize import curve_fit
 
 # ---------------------------------------------------------------------------
-# Price ladder construction (relocated here from A_11b_steel_iq_supply_curves.py)
+# Price ladder construction
 # ---------------------------------------------------------------------------
 
 

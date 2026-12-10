@@ -14,7 +14,7 @@ Usage:
 
 Arguments:
     output_regional: Path to output regional-level parquet file
-    output_regional_ext: Path to external copy (e.g., ../ATLAS-Trade/data/model_inputs/...)
+    output_regional_ext: Path to external copy (e.g., ../ATLAS-Trade-public/data/model_inputs/...)
     <iso3_file_N>: Paths to all ISO3-level parquet files from A_4a (space-separated)
     region_type: Region type to aggregate by (REMIND or ATLAS)
 

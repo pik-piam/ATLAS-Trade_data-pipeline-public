@@ -1,5 +1,5 @@
 # ============================================================================
-# A_5: Capacity growth utilities (shared by A_5e GEM, A_5c and helper/A_5_OECD)
+# A_5: Capacity growth utilities (shared by A_5e GEM, A_5f OECD and A_5c)
 # ============================================================================
 """
 Yearly and rolling 5-year growth rates of regional steelmaking-capacity levels.

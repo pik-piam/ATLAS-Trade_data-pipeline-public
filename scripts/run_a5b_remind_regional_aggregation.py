@@ -13,7 +13,7 @@ Usage:
 
 Arguments:
     output_file: Path to output consolidated parquet file
-    output_file_ext: Path to external copy (e.g., ../ATLAS-Trade/data/model_inputs/)
+    output_file_ext: Path to external copy (e.g., ../ATLAS-Trade-public/data/model_inputs/)
     <scenario_file_N>: Paths to scenario parquet files from A_5a (space-separated)
 
 Output:

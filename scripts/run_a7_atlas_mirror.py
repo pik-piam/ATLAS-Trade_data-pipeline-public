@@ -14,7 +14,7 @@ Usage:
 Arguments:
     remind_level_file: Path to the A_7 REMIND-level merged parquet output
     output_file: Path to output ATLAS-mirrored parquet file
-    output_file_ext: Path to external copy (e.g., ../ATLAS-Trade/data/model_inputs/)
+    output_file_ext: Path to external copy (e.g., ../ATLAS-Trade-public/data/model_inputs/)
     config_path: Optional path to config.yaml (default: config.yaml)
 
 Output:

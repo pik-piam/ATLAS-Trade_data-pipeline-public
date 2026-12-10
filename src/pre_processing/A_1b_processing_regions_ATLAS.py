@@ -14,7 +14,7 @@ Input:
 Output:
 - data/processed_data/Combined_REMIND_ATLAS_unm49_iso3_region_mapping.csv
 - data/processed_data/Combined_REMIND_ATLAS_unm49_iso3_region_mapping.json
-- (optional) external copy of the CSV, e.g. ../ATLAS-Trade/data/model_inputs/...
+- (optional) external copy of the CSV, e.g. ../ATLAS-Trade-public/data/model_inputs/...
 """
 
 import pandas as pd

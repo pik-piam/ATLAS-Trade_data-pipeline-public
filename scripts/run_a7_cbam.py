@@ -14,7 +14,7 @@ Arguments:
     cbam_file: Path to CBAM CO2 intensity CSV file
     remind_file: Path to REMIND share data parquet file (from A_5b)
     output_file: Path to output merged parquet file
-    output_file_ext: Path to external copy (e.g., ../ATLAS-Trade/data/model_inputs/...)
+    output_file_ext: Path to external copy (e.g., ../ATLAS-Trade-public/data/model_inputs/...)
 
 Output:
     Parquet file with tidy format containing:

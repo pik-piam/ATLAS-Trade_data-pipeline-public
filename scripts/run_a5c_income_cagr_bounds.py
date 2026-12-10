@@ -5,8 +5,7 @@ Purpose:
     Join the rolling 5-year GEM steelmaking-capacity growth of each REMIND-12 region (combined,
     BOF, EAF_IF) to a World Bank income band via REMIND's own GDP-per-capita trajectory at each
     window's base year, and derive per-(source, technology, band) empirical min/max bounds used
-    downstream by A_5d to cap REMIND's future trajectories. (OECD capacity for comparison:
-    helper/A_5_OECD/run_oecd_capacity.py.)
+    downstream by A_5d to cap REMIND's future trajectories.
 
 Usage:
     pixi run python scripts/run_a5c_income_cagr_bounds.py <gem_rolling_file> <gdp_file> \

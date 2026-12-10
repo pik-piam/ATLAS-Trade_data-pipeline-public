@@ -18,9 +18,8 @@ Which bounds are used: A_5d caps REMIND's future series with the bounds of the c
 Other capacity sources: the pipeline only feeds GEM. ``build_income_cagr_bounds`` accepts further
 rolling-growth tables via ``extra_rolling_files`` ({source label: path}); they get their own rows in
 both outputs, flagged ``used_for_cap = False`` unless ``capacity_source`` names them. The OECD crude
-steelmaking capacity series (combined technology only) is processed outside the pipeline in
-``helper/A_5_OECD/`` (formerly a pipeline stage), whose runner can rebuild these tables with OECD added for
-comparison. Because OECD has no BOF / EAF_IF split, it cannot replace GEM as ``capacity_source``.
+steelmaking capacity series (A_5f) has no BOF / EAF_IF split, so it cannot replace GEM as
+``capacity_source``.
 
 Rules (config ``income_cagr_cap.historical``)
     * windows must lie within start_year (first base year) .. end_year (last window end year), so
@@ -239,7 +238,7 @@ def build_income_cagr_bounds(
     """Compute and save both A_5c outputs. Returns the bounds output path, None on failure.
 
     ``extra_rolling_files`` ({source label: rolling growth parquet}) adds comparison sources next
-    to GEM, e.g. {"OECD": ...} from helper/A_5_OECD/; the pipeline itself passes none.
+    to GEM; the pipeline itself passes none.
     """
     try:
         cfg = get_income_cap_config(config_overrides)

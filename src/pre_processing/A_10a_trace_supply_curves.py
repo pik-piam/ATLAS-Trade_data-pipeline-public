@@ -37,8 +37,7 @@ product's own native TRACE grid, so steel's single point falls below the two-obs
 and its fit rows come out all-NaN; ATLAS builds all of hbi/steel/combined from the same hbi+steel
 union grid, so steel's broadcast-constant LCOX still spans many supply_Mt points and produces a
 fit, but a degenerate, uninformative one (zero cost variance -- slope/rate ~0, r_squared
-meaningless). Either way, "combined" is the meaningful, non-degenerate curve to use, and both
-A_10b plotting scripts exclude "steel" from their FIT_PRODUCTS summary-page set.
+meaningless). Either way, "combined" is the meaningful, non-degenerate curve to use.
 
 This is Stage A_10a of the ATLAS-Trade data pipeline.
 Uses Approach B: loads config.yaml directly instead of receiving params from Snakefile.
@@ -710,7 +709,7 @@ def _fit_trace_curves(data: pd.DataFrame, region_col: str, x_col: str, y_col: st
 # candidates' r_squared are exactly equal): log_linear first, then sigma_anchored, then sigma.
 CANDIDATE_FIT_MODELS_FOR_SELECTION = ["log_linear", "sigma_anchored", "sigma"]
 
-# Same exclusion A_10b's own FIT_PRODUCTS already applies when overlaying fits: "steel" is a
+# "steel" is a
 # degenerate, uninformative curve (quantity-independent marginal cost -- see module docstring), so
 # it's excluded here too rather than handing ATLAS-Trade a spuriously well-fit flat line.
 SELECTABLE_PRODUCTS = ["hbi", "combined"]
@@ -754,7 +753,7 @@ def select_best_trace_fit(fit_summary: pd.DataFrame, region_col: str) -> pd.Data
 
     Ties are broken by CANDIDATE_FIT_MODELS_FOR_SELECTION's order (log_linear > sigma_anchored >
     sigma). Only SELECTABLE_PRODUCTS (hbi, combined) are considered -- "steel" is excluded as a
-    degenerate curve, same as A_10b's own FIT_PRODUCTS. Curves where every candidate has a NaN
+    degenerate curve. Curves where every candidate has a NaN
     r_squared (too few points, non-positive anchor supply, etc.) are dropped -- there is nothing to
     select. Returns one row per curve with the winning model's parameters (other models' columns are
     NaN), the curve's anchor point, and a human-readable `fit_equation` string, so a consumer can
@@ -953,8 +952,7 @@ def process_remind_trace_supply_curves(input_dir: Path) -> tuple[pd.DataFrame, p
     REMIND's TRACE export is already 1:1 with REMIND's 12 H12 regions (including NEU, which
     previously had no TRACE data of its own and had to be mirrored from EUR) - no many-to-one
     aggregation across TRACE sub-regions is needed anymore. `aggregated` is identical to `tidy`,
-    kept as a separate file for structural parity with the ATLAS workflow and as the A_10b
-    plotting input.
+    kept as a separate file for structural parity with the ATLAS workflow.
 
     In addition to the standalone hbi/steel rows, a "combined" product is synthesized the same
     way ATLAS's is: hbi and steel are paired on the union of their production_Mt grids (see

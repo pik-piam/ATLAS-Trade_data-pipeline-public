@@ -6,7 +6,7 @@ Usage:
 
 Arguments:
     output_csv_ext: Optional path for an additional copy of the combined CSV
-        (e.g., ../ATLAS-Trade/data/model_inputs/...)
+        (e.g., ../ATLAS-Trade-public/data/model_inputs/...)
 """
 
 import sys

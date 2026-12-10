@@ -151,7 +151,7 @@ def get_active_hs4_codes(config):
     """
     HS4 keep-list for the materials the pipeline ACTIVELY processes (A_3b onward).
 
-    Unions the hs_codes_* lists named in config["unctad"]["active_hs_code_lists"] into a set of
+    Unions the hs_codes_* lists named in ``config["unctad"]["active_hs_code_lists"]`` into a set of
     integer HS4 codes. This is the single source of truth for which HS codes the per-chapter
     transport-cost filters keep.
 

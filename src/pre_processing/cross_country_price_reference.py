@@ -15,11 +15,8 @@ For a flow (exp_iso3=E, imp_iso3=M, group_col=X, year=Y, price=p):
     >= min_reference_countries, else p_ratio_c is undefined (NaN).
   - p_ratio_c = max(p / ref, ref / p).
 
-Deliberate exception to this repo's per-stage-module duplication convention: every
-consumer of this function (A_3d2_cross_country_correction.py,
-A_3e2_cross_country_correction.py) is new code from this session, so sharing carries
-no risk to previously-tested logic, and this pooled-group-median cross-sectional
-statistic is easy to get subtly wrong if duplicated multiple times.
+Kept in its own module (used by A_3d2_cross_country_correction.py) because this pooled-group-
+median cross-sectional statistic is easy to get subtly wrong if duplicated.
 """
 
 import numpy as np

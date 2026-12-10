@@ -15,7 +15,7 @@ Usage:
 Arguments:
     iso3_file: Path to ISO3-level MFA parquet file (output from A_6)
     output_regional: Path to output regional-level parquet file
-    output_regional_ext: Path to external copy (e.g., ../ATLAS-Trade/data/model_inputs/...)
+    output_regional_ext: Path to external copy (e.g., ../ATLAS-Trade-public/data/model_inputs/...)
     region_type: Region type to aggregate by (REMIND or ATLAS)
 
 Output:

@@ -1,13 +1,12 @@
 """
-A_3d2_cross_country_correction: HS6-level sibling of A_3e2_cross_country_correction.py.
+A_3d2_cross_country_correction: HS6-level (group_col="k") outlier correction of the merged
+BACI trade flows.
 
-Same design, group_col="k" instead of "category" -- see that module's docstring for
-the full rationale (p_ratio_t/p_ratio_c dual-confirmation replacing A_3d2's Pass-1,
-reusing A_3d2_outlier_correction._classify_candidates() UNCHANGED, a new post-classify
-gate demoting rows that don't clear both ratios plus the reference-country minimum).
-
-Neither A_3d2_outlier_correction.py nor A_3e2_outlier_correction.py is modified by
-this module.
+p_ratio_t/p_ratio_c dual confirmation replaces A_3d2's Pass-1 screen: a row is a candidate only if
+its price deviates from its own history (p_ratio_t) AND from what other countries paid/charged for
+the same product in the same year (p_ratio_c, see cross_country_price_reference.py). Candidates are
+then classified by A_3d2_outlier_correction._classify_candidates() unchanged, and a post-classify
+gate demotes rows that don't clear both ratios plus the reference-country minimum.
 """
 
 import sys
@@ -59,8 +58,8 @@ AUDIT_COLUMNS = CANDIDATE_COLUMNS + [
 
 
 def _apply_cross_country_gate(audit_df, candidates_with_pc, cross_country_config):
-    """Identical logic to A_3e2_cross_country_correction._apply_cross_country_gate --
-    see that module's docstring. Duplicated per this repo's per-stage convention."""
+    """Demote candidates that do not clear both p_ratio_t and p_ratio_c thresholds or lack the
+    minimum number of reference countries."""
     df = audit_df.copy()
     df["p_ratio_c"] = candidates_with_pc["p_ratio_c"].values
     df["reference_countries"] = candidates_with_pc["reference_countries"].values

@@ -199,7 +199,7 @@ def process_available_scrap(
         output_iso3: Path to the ISO3-level output parquet (None with 'H12')
         output_regional: region type (e.g. "REMIND", "ATLAS") -> output parquet path
             (only "REMIND" with 'H12')
-        output_regional_ext: optional region type -> copy path (e.g. in ../ATLAS-Trade/data/model_inputs)
+        output_regional_ext: optional region type -> copy path (e.g. in ../ATLAS-Trade-public/data/model_inputs)
         region_col: Mapping column for the REMIND region (default "RegionCode")
         region_resolution: Region resolution of the MFA data, "iso3" or "H12"
         verbose: Print progress messages
