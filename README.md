@@ -1,47 +1,51 @@
 # ATLAS-Trade Data Pipeline
 
-A [Snakemake](https://snakemake.readthedocs.io/)-orchestrated data processing pipeline that turns
-raw bilateral trade, transport-cost, steel-production, and energy/climate-policy datasets into
-clean, model-ready inputs for the **ATLAS-Trade** global green steel trade model.
+A [Snakemake](https://snakemake.readthedocs.io/) pipeline that turns raw bilateral trade,
+transport-cost, production, material-flow (REMIND-MFA), REMIND scenario, CO2-policy and supply-curve
+data into the model inputs of **[pik-piam/ATLAS-Trade-public](https://github.com/pik-piam/ATLAS-Trade-public/)**,
+for steel and primary plastics.
 
-This repo prepares data — it does not run the trade model itself. Its outputs feed
-**[pik-piam/ATLAS-Trade-public](https://github.com/pik-piam/ATLAS-Trade-public/)**, consumed directly from
-`data/model_inputs/`.
+This repo prepares data; it does not run the trade model. Every model input is written to
+`data/model_inputs/` and copied to `../ATLAS-Trade-public/data/model_inputs/` (set
+`ATLAS_TRADE_REPO` to point elsewhere).
+
+## Before you start
+
+- **[Pixi](https://pixi.sh)** is the only supported package manager.
+- **Raw data is not included.** Several sources are proprietary or unpublished; see
+  [`docs/data_sources.md`](docs/data_sources.md) for what is needed and where it goes. Point
+  `ATLAS_RAW_DATA` at the raw-data folder if it is not in `data/raw_data/`.
 
 ## Quick start
 
 ```powershell
-# Install pixi: https://pixi.sh/latest/#installation
 pixi install
 
-# Obtain the raw datasets under data/raw_data/ (see docs/data_sources.md)
-
-# Dry run to check everything is wired up
+# Check that everything is wired up (runs nothing)
 pixi run dry-run
 
-# Run the full pipeline
+# Build all model inputs
 pixi run run
 ```
 
-## Full documentation
+## Documentation
 
-The complete documentation site (installation, data source requirements, the Snakemake workflow
-and rule reference, code structure, data structure, and outputs) lives under [`docs/`](docs/) and
-is built with [MkDocs](https://www.mkdocs.org/) + [Material](https://squidfunk.github.io/mkdocs-material/):
+The documentation (installation, data sources, workflow and rule reference, code and data
+structure, outputs) is in [`docs/`](docs/) and can be served locally:
 
 ```powershell
 pixi run -e docs docs-serve
 ```
 
-then open http://127.0.0.1:8000 in a browser. Start at [`docs/index.md`](docs/index.md).
+then open http://127.0.0.1:8000.
 
 ## Repository layout
 
-- `Snakefile`, `config.yaml` — workflow definition and configuration
-- `src/pre_processing/` — processing logic, one module per pipeline stage
-- `scripts/` — thin CLI wrappers invoked by Snakemake rules
-- `data/` — raw inputs, intermediate outputs, and final model inputs (not included in this
-  repo: obtain the raw inputs and run the pipeline; see [`docs/data_structure.md`](docs/data_structure.md))
+- `Snakefile`, `config.yaml`: workflow definition and parameters
+- `config/paths.py`: all data locations
+- `src/pre_processing/`: processing logic, one module per stage
+- `scripts/`: thin CLI runners called by the Snakemake rules
+- `tests/`: pytest suite (`pixi run -e dev python -m pytest tests`)
 
 ## Authors & acknowledgments
 

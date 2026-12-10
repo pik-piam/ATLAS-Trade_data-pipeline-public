@@ -1,74 +1,78 @@
 # Data Sources
 
-None of the raw external datasets the pipeline consumes are downloaded automatically or shipped
-in the repo (they're all excluded via `.gitignore`, see [Data Structure](data_structure.md)).
-Before running the pipeline, obtain each dataset below and place it at the indicated path under
-`data/raw_data/`.
+None of the raw datasets are downloaded automatically or shipped in this repo. Obtain each dataset
+below and place it under the raw-data root, `data/raw_data/` by default. To keep the raw data
+elsewhere (e.g. on a network drive), set `ATLAS_RAW_DATA` (or `paths.raw_data` in `config.yaml`);
+CBAM/ETS files are read from `<raw data>/CBAM_data/` unless `ATLAS_CBAM_DATA` is set.
 
-Every path is also configurable via `config.yaml` — see the "config key" column.
+Every location below is defined once in `config/paths.py`.
 
-## Trade & tariff data (CEPII)
+## Trade & tariffs (CEPII)
 
-| Dataset                                  | Expected path                        | Config key                                                             | Source                                                                                |
-| ---------------------------------------- | ------------------------------------ | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| BACI bilateral trade (HS96 vintage)      | `data/raw_data/BACI_HS96_V202601/` | auto-detected by year from`Snakefile` (`get_available_baci_years`) | [CEPII BACI](https://www.cepii.fr/CEPII/en/bdd_modele/bdd_modele_item.asp?id=37)       |
-| MAcMap-HS6 tariffs (BACI tariff extract) | `data/raw_data/BACI_mmhs6/`        | `paths.baci_tariffs`                                                 | [CEPII MAcMap-HS6](https://www.cepii.fr/cepii/en/bdd_modele/bdd_modele_item.asp?id=12) |
+| Dataset | Path under the raw-data root | Source |
+|---|---|---|
+| BACI bilateral trade, HS96, V202601 | `BACI_HS96_V202601/BACI_HS96_Y{year}_V202601.csv` (years found on disk are used) | [CEPII BACI](https://www.cepii.fr/CEPII/en/bdd_modele/bdd_modele_item.asp?id=37) |
+| MAcMap-HS6 tariffs | `BACI_mmhs6/mmhs6_{year}.csv` (years in `tariff_years`) | [CEPII MAcMap-HS6](https://www.cepii.fr/cepii/en/bdd_modele/bdd_modele_item.asp?id=12) |
 
-CEPII datasets require a (free) registration on the CEPII site before download.
+CEPII datasets require a (free) registration.
 
 ## Transport costs
 
-| Dataset                                                           | Expected path                                                                                                                                                                          | Config key                              | Source                                                                                                                                                                                                                                  |
-| ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| UNCTAD transport costs (raw, per year 2016–2021)                 | `data/raw_data/UNCTAD_Transport_Costs/US_TransportCosts_<year><year>.csv.7z`<br />pre-processed files:`data/raw_data/UNCTAD_Transport_Costs/filtered_transport_costs_20<year>.csv` | `unctad.years`                        | [UNCTADstat – Transport Costs](https://unctadstat.unctad.org/datacentre/dataviewer/US.TransportCosts)                                                                                                                                   |
-| OECD International Transport and Insurance Costs (ITIC) bulk file | `data/raw_data/OECD_ITIC2026_bulkfile.csv`                                                                                                                                           | consumed by`a_3a_oecd_filtering_bulk` | [OECD Data Explorer — ITIC](https://data-explorer.oecd.org/vis?df[ds]=dsDisseminateFinalDMZ&df[id]=DSD_ITIC%40DF_ITIC&df[ag]=OECD.SDD.TPS&df[vs]=1.0&dq=AUS...._T.A.&pd=2016,&to[TIME_PERIOD]=false) (use the *Bulk download* option) |
+| Dataset | Path under the raw-data root | Source |
+|---|---|---|
+| UNCTAD transport costs, 2016–2021 | `UNCTAD_Transport_Costs/filtered_transport_costs_{year}.csv` (pre-filtered) | [UNCTADstat – Transport Costs](https://unctadstat.unctad.org/datacentre/dataviewer/US.TransportCosts) |
+| OECD International Transport and Insurance Costs (ITIC) bulk file | `OECD_ITIC2026_bulkfile.csv` | [OECD Data Explorer – ITIC](https://data-explorer.oecd.org/vis?df[ds]=dsDisseminateFinalDMZ&df[id]=DSD_ITIC%40DF_ITIC&df[ag]=OECD.SDD.TPS&df[vs]=1.0) (*Bulk download*) |
 
-The pipeline keeps both UNCTAD and OECD transport-cost figures as separate columns rather than
-picking one — see [Snakemake Workflow](workflow.md#stage-a_3-transport-costs).
+!!! note "Pre-filtered UNCTAD files"
+    The pipeline reads the pre-filtered `filtered_transport_costs_{year}.csv` files. Rule
+    `a_3a_unctad_filtering` can rebuild them from the raw UNCTAD archives
+    (`US_TransportCosts_<year><year>.csv.7z`), but the raw files are very large and the rule writes
+    into the raw-data folder; it only runs when the filtered files are missing. The filtered files
+    are intended to be published in a data pool.
 
-## Steel production, trade & cost curves
+## Steel production, capacity & cost curves
 
-| Dataset                                             | Expected path                                    | Config key                                       | Source                                                                                                                                                                        |
-| --------------------------------------------------- | ------------------------------------------------ | ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| World Steel Association production/trade statistics | `data/raw_data/World_Steel/`                   | `ws_product_categories`, consumed by A_4 rules | World Steel Association, 2023 export.**Proprietary — licensed data, not publicly redistributable.** Obtain via a World Steel Association data subscription/membership. |
-| OECD crude steelmaking capacity | `data/raw_data/OECD_steel_capacity/OECD_crude_steel_capacity.csv` | `oecd_capacity.file`, consumed by `helper/A_5_OECD/` (not a pipeline stage; comparison only) | OECD data explorer, dataflow `OECD.STI.SIP` `DSD_STEEL_CAPACITY@DF_CRUDE_STEEL` (total equipment, annual, Mt, 2000-2025). Download and rename to the configured file name. |
-| GEM Global Iron and Steel Tracker | `data/raw_data/GEM_iron_steel_tracker/` (`Steel_unit_data_...xlsx`, `Plant-level_data_...xlsx`) | `gem_capacity.steel_unit_file`, `gem_capacity.plant_file`, consumed by A_5e | Global Energy Monitor, Global Iron and Steel Tracker (June 2026 V1): unit-level BOF / EAF / induction / open hearth furnaces and plant-level start dates and capacities. Public download from globalenergymonitor.org. |
-| Global Steel Cost Tracker (GSCT)                    | `data/raw_data/gsct/GSCT_March_2022.xlsx`      | `gsct.input_excel`                             | [TransitionZero – Global Steel Cost Tracker](https://www.transitionzero.org/products/global-steel-cost-tracker)                                                               |
-| TRACE steel/HBI marginal-cost supply curves         | `data/raw_data/TRACE_supply_curves_steel_hbi/` | `trace.input_dir`                              | PyPSA-shift model output (Schumm, L., Tautorus, J., and Ueckerdt, F., 2026 — internal/unpublished as of this writing; obtain from the PyPSA-shift project directly)          |
+| Dataset | Path under the raw-data root | Source |
+|---|---|---|
+| World Steel Association production statistics | `World_Steel/{category}_2023-10-23.xlsx` (categories in `ws_product_categories`) | World Steel Association. **Proprietary, not redistributable**; requires a data subscription. |
+| GEM Global Iron and Steel Tracker | `GEM_iron_steel_tracker/` (file names in `gem_capacity`) | [Global Energy Monitor](https://globalenergymonitor.org/projects/global-iron-and-steel-tracker/), June 2026 V1 |
+| OECD crude steelmaking capacity | `OECD_steel_capacity/OECD_crude_steel_capacity.csv` (`oecd_capacity.file`) | OECD Data Explorer, dataflow `OECD.STI.SIP` `DSD_STEEL_CAPACITY@DF_CRUDE_STEEL` (total equipment, annual). Rename the download to the configured file name. |
+| TRACE steel/HBI marginal-cost supply curves | `TRACE_supply_curves_steel_hbi/{REMIND,ATLAS}/<year>/` | PyPSA-based TRACE model output (Schumm, L., Tautorus, J., and Ueckerdt, F., 2026; unpublished, obtain from the authors) |
+| Steel-iq plant-level cost curves | `Steel-iq_cost_curves/scenario_<name>/…` | Steel-iq model output (unpublished, obtain from the authors) |
+| MIC3 (FORECAST) steel costs and production | `MIC3/<mic3.input_set>/steel_production_cost.xlsx`, `steel_production.xlsx` | FORECAST industry model output (unpublished) |
 
-## REMIND (PIK internal energy-economy model)
+## REMIND & REMIND-MFA (PIK)
 
-| Dataset                                                                        | Expected path                                                                | Config key                                 | Source                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| ------------------------------------------------------------------------------ | ---------------------------------------------------------------------------- | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| REMIND macroeconomic drivers (MR_DRIVERS)                                      | `data/raw_data/REMIND_steel_demands/`                           | `remind.input_dir`                       | Internal PIK REMIND output                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| REMIND steel demand scenario runs (`REMIND_generic_SSP2-<scenario>-AMT.mif`) | `data/raw_data/REMIND_steel_demands/`                           | `remind.scenarios`, `remind.input_dir` | Internal PIK REMIND runs. Cite: Baumstark, L., Bauer, N., Benke, F., Bertram, C., Bi, S., Gong, C. C., Dietrich, J. P., Dirnaichner, A., Giannousakis, A., Hilaire, J., Klein, D., Koch, J., Leimbach, M., Levesque, A., Madeddu, S., Malik, A., Merfort, A., Merfort, L., Odenweller, A., Pehl, M., Pietzcker, R. C., Piontek, F., Rauner, S., Rodrigues, R., Rottoli, M., Schreyer, F., Schultes, A., Soergel, B., Soergel, D., Strefler, J., Ueckerdt, F., Kriegler, E., and Luderer, G.:*REMIND2.1: transformation and innovation dynamics of the energy-economic system within climate and sustainability limits*, Geosci. Model Dev., 14, 6571–6603, [doi:10.5194/gmd-14-6571-2021](https://doi.org/10.5194/gmd-14-6571-2021), 2021. |
-| MFA manufacturing demand data (`steel_market__manufacturing.csv`)            | `REMIND_MFA/steel/steel_market__manufacturing.csv` | `mfa.input_file`                         | Derived from the same REMIND input set above                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| Dataset | Path under the raw-data root | Source |
+|---|---|---|
+| REMIND scenario runs | `REMIND_steel_demands/REMIND_generic_SSP2-{scenario}-AMT.mif` (`remind.scenarios`) | PIK REMIND runs, see citation below |
+| REMIND macro drivers | `REMIND_MR_DRIVERS/f_gdp.cs3r`, `st_population.cs4r` | REMIND input data |
+| REMIND-MFA steel | `REMIND_MFA/steel/steel_market__manufacturing.csv`, `scrap_pool__steel_production_scrap_based.csv`, `scrap_pool__excess_scrap.csv`, `eol_management__scrap_market.csv`, `scrap_market__scrap_pool.csv` | [REMIND-MFA](https://github.com/pik-piam/remind-mfa) output |
+| REMIND-MFA plastics | `REMIND_MFA/plastics/production_by_region_year.csv`, `primary_market__fabrication.csv` | [REMIND-MFA](https://github.com/pik-piam/remind-mfa) output |
 
-REMIND outputs are not publicly downloadable — obtain a `.mif` export from a colleague with
-access to the relevant REMIND run, or from PIK's internal REMIND output archive.
+The REMIND-MFA folder can be relocated separately with `ATLAS_MFA_INPUT_DIRECTORY`.
 
-## Trade policy / CBAM / ETS
+REMIND: Baumstark, L., Bauer, N., Benke, F., et al.: *REMIND2.1: transformation and innovation
+dynamics of the energy-economic system within climate and sustainability limits*, Geosci. Model
+Dev., 14, 6571–6603, [doi:10.5194/gmd-14-6571-2021](https://doi.org/10.5194/gmd-14-6571-2021), 2021.
 
-| Dataset                                                                           | Expected path                                                         | Config key                                             | Source                                                                                                                                      |
-| --------------------------------------------------------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| Temporary Trade Barriers Database (antidumping/countervailing/safeguard measures) | `data/raw_data/Temporary_Trade_Barriers_Database/`                  | consumed by`scripts/run_process_ttbd_antidumping.py` | [World Bank Temporary Trade Barriers Database](https://www.worldbank.org/en/data/interactive/2016/06/15/temporary-trade-barriers-database)  |
-| CBAM CO2 intensity benchmarks                                                     | `data/raw_data/CBAM_data/CO2_steel_intensities_CBAM_benchmarks.csv` | `cbam.co2_intensities_file`                          | **TODO** — source not yet confirmed (EU CBAM benchmark values, exact publication to be linked).                                      |
-| EU ETS price projections                                                          | `data/raw_data/CBAM_data/EU-ETS-price_projections.xlsx`             | `ets.price_projections_file`                         | **TODO** — source not yet confirmed.                                                                                                 |
-| CBAM free-allocation factor                                                       | `data/raw_data/CBAM_data/free-allocations-cbam-factor.xlsx`         | `ets.cbam_factor_file`                               | **TODO** — source not yet confirmed.                                                                                                 |
+## CBAM & EU ETS
 
-!!! info "Filling in the TODOs"
-    The four rows above are placeholders — nowhere in the codebase documents where these specific
-    files originally came from. If you know the source, please update this table (and, ideally,
-    add a short note to the corresponding file under `data/raw_data/CBAM_data/` /
-    `data/raw_data/Temporary_Trade_Barriers_Database/`).
+| Dataset | Path under the CBAM-data root | Source |
+|---|---|---|
+| CBAM CO2-intensity benchmarks | `CO2_steel_intensities_CBAM_benchmarks.csv` | **TODO**: EU CBAM benchmark values, exact publication to be linked |
+| EU ETS price projections | `EU-ETS-price_projections.xlsx` | **TODO**: source to be confirmed |
+| CBAM free-allocation factor | `free-allocations-cbam-factor.xlsx` | **TODO**: source to be confirmed |
 
-## Region mapping inputs
+## Region mappings
 
-| Dataset                                   | Expected path                                        | Used by                                     | Source                                                                                                                        |
-| ----------------------------------------- | ---------------------------------------------------- | ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| REMIND H12 / UN M49 / ISO3 region mapping | `data/raw_data/regionmappingH12.csv`               | A_1 (`A_1_processing_regions.py`)         | Static reference file — not a Snakemake-tracked input, so it must already exist on disk before`a_1_region_mapping` can run |
-| ATLAS28↔REMIND12 crosswalk               | `data/raw_data/regionmapping_ATLAS28_REMIND12.csv` | A_1b (`A_1b_processing_regions_ATLAS.py`) | Static reference file, adds`ATLAS_CODE` to the REMIND H12 mapping                                                           |
+| Dataset | Path under the raw-data root | Used by |
+|---|---|---|
+| REMIND H12 / ISO3 region mapping | `regionmappingH12.csv` | A_1; also copied unchanged to the model inputs |
+| ATLAS 27 ↔ REMIND 12 crosswalk | `regionmapping_ATLAS28_REMIND12.csv` | A_1b (adds `ATLAS_CODE`) |
 
-Both are plain CSVs maintained alongside this pipeline (not downloaded from a third party) — if
-you're setting up a fresh checkout without them, ask a maintainer for a copy rather than trying to
-regenerate them from `config/definitions.py` alone.
+## Hand-curated inputs in this repo
+
+`data/processed_data/A_3d1_manually_reviewed/A_3d1_manual_reviewed_outliers_HS{hs}.csv` holds a few
+confirmed BACI data-entry fixes (sourced by hand from WITS/Comtrade, one file per HS chapter). They
+are committed to git and are a genuine input of `a_3d2_cross_country_correction`.

@@ -1,51 +1,48 @@
 # ATLAS-Trade Data Pipeline
 
 This repository is the **data processing pipeline** for the ATLAS-Trade model: a
-[Snakemake](https://snakemake.readthedocs.io/)-orchestrated workflow that turns raw bilateral
-trade, transport-cost, steel-production, and energy/climate-policy datasets into a set of clean,
-model-ready Parquet/CSV files describing the global green steel value chain.
+[Snakemake](https://snakemake.readthedocs.io/) workflow that turns raw bilateral trade,
+transport-cost, production, material-flow, REMIND scenario and CO2-policy datasets into the
+model-ready Parquet/CSV files ATLAS-Trade reads. It covers steel and primary plastics.
 
-It does not run the trade model itself — it prepares the model's **inputs**.
+It does not run the trade model itself; it prepares the model's **inputs**.
 
 ## What the pipeline does
 
 ```mermaid
 flowchart LR
-    A[External raw datasets\ndata/raw_data/] --> B[Snakemake pre-processing stages\nA_1 … A_10, src/pre_processing/]
-    B --> C[Intermediate parquet\ndata/processed_data/]
+    A[Raw datasets\ndata/raw_data/] --> B[Snakemake stages\nA_1 … A_12, src/pre_processing/]
+    B --> C[Intermediate files\ndata/processed_data/]
     C --> B
-    B --> D[Final model inputs\ndata/model_inputs/]
-    D --> E[../ATLAS-Trade\npik-piam/ATLAS-Trade]
+    B --> D[Model inputs\ndata/model_inputs/]
+    D --> E[../ATLAS-Trade-public/data/model_inputs/]
 ```
 
-Raw external data (bilateral trade, transport costs, tariffs, steel production and trade
-statistics, REMIND scenario runs, CBAM/ETS policy data, steel cost curves) is filtered,
-harmonised to a common ISO3/region scheme, categorised into steel product groups, and aggregated
-regionally. The pipeline is organised into numbered stages (`A_1` through `A_10b`), each
-implemented as one or more Snakemake rules — see [Snakemake Workflow](workflow.md).
+Raw data is filtered, harmonised to ISO3 countries and two region sets (REMIND's 12 H12 regions
+and ATLAS's 27 regions), categorised into product groups and aggregated regionally. The stages are
+numbered `A_1` to `A_12`; see [Snakemake Workflow](workflow.md).
 
 ## Where the outputs go
 
-Every rule that produces a final model input writes it to **two places at once**:
+Every rule that produces a model input writes it to **two places**:
 
-- this repo's own `data/model_inputs/`
-- a sibling checkout of the downstream model repo, `../ATLAS-Trade/data/model_inputs/`
-
-That downstream repository is **[pik-piam/ATLAS-Trade](https://github.com/pik-piam/ATLAS-Trade/)**,
-which consumes these files directly as its model inputs. If you are working on this pipeline,
-you should normally have `ATLAS-Trade` checked out as a sibling directory next to this one so the
-external copy step succeeds. See [Outputs](outputs.md) for the full list of deliverables.
+- this repo's `data/model_inputs/` (a few inputs stay in `data/processed_data/`, see
+  [Outputs](outputs.md))
+- the model repo's `data/model_inputs/`, by default the sibling checkout
+  `../ATLAS-Trade-public/` ([pik-piam/ATLAS-Trade-public](https://github.com/pik-piam/ATLAS-Trade-public/)).
+  Set the environment variable `ATLAS_TRADE_REPO` (or `paths.atlas_trade_repo` in `config.yaml`)
+  to point elsewhere.
 
 ## Where to go next
 
 | I want to... | Read |
 |---|---|
-| Set up my environment and run the pipeline | [Installation](installation.md) |
-| Know which raw datasets I need to obtain and where they go | [Data Sources](data_sources.md) |
-| Understand the Snakemake rules, stages, and DAG | [Snakemake Workflow](workflow.md) |
+| Set up the environment and run the pipeline | [Installation](installation.md) |
+| Know which raw datasets I need and where they go | [Data Sources](data_sources.md) |
+| Understand the Snakemake rules and stages | [Snakemake Workflow](workflow.md) |
 | Understand how the Python code is organised | [Code Structure](code_structure.md) |
-| Understand the `data/` folder layout and naming conventions | [Data Structure](data_structure.md) |
-| See what the pipeline ultimately produces | [Outputs](outputs.md) |
+| Understand the `data/` folder layout | [Data Structure](data_structure.md) |
+| See what the pipeline produces | [Outputs](outputs.md) |
 
 ## Authors & acknowledgments
 

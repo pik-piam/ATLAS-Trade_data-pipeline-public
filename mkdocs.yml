@@ -1,7 +1,7 @@
 site_name: ATLAS-Trade Data Pipeline
-site_description: Data processing pipeline for the ATLAS-Trade global steel trade model
-repo_url: https://github.com/pik-piam/ATLAS-Trade/
-repo_name: pik-piam/ATLAS-Trade
+site_description: Data processing pipeline for the ATLAS-Trade model
+repo_url: https://github.com/pik-piam/ATLAS-Trade_data-pipeline-public/
+repo_name: pik-piam/ATLAS-Trade_data-pipeline-public
 
 docs_dir: docs
 
@@ -36,9 +36,6 @@ nav:
   - Data Structure: data_structure.md
   - Outputs: outputs.md
   - API Reference: api_reference.md
-  - Archive:
-      - Legacy Snakemake Guide: archive/snakemake_guide.md
-      - Legacy Quick Reference: archive/snakemake_quick_ref.md
 
 plugins:
   - search
