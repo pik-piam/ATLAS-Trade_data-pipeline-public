@@ -1,0 +1,902 @@
+# ATLAS Trade Data Pipeline - Snakemake Configuration
+# 
+# This file contains ALL adjustable parameters for the workflow.
+# Modify settings here - they are the intended single source of truth for Snakefile + all scripts.
+# Note: config/definitions.py predates this file and is still imported directly (not just as a
+# fallback) by several src/pre_processing/ modules (the A_1/A_1b region scripts and the UNCTAD
+# transport-cost track) - see docs/code_structure.md.
+# Some values (e.g. the USD deflation target year) currently exist in both places; keep them in
+# sync until definitions.py is fully retired.
+
+# ============================================================================
+# 1. DATA PATH ROOTS
+# ============================================================================
+# The roots below are the ONLY place path locations are configured. Every named
+# dataset path (BACI, UNCTAD, WorldSteel, TRACE, Steel-iq, REMIND, MFA, CBAM/ETS ...)
+# is composed from these roots in config/paths.py -- the single source of truth
+# imported by the Snakefile and all scripts.
+#
+# Relocating data: to keep the (large) source datasets on e.g. a network drive
+# without editing this tracked file, set an environment variable once per machine
+# (it takes precedence over the value here). Each relocatable root has one env var:
+#   ATLAS_RAW_DATA    -> raw_data     e.g.  setx ATLAS_RAW_DATA "Q:\ATLAS_raw_data"
+#   ATLAS_CBAM_DATA   -> cbam_data    (defaults to "<ATLAS_RAW_DATA>/CBAM_data" when unset)
+#   ATLAS_TRADE_REPO  -> atlas_trade_repo  (model repo receiving copies of the model inputs)
+#   Linux/macOS:  export ATLAS_RAW_DATA=/mnt/atlas_raw_data
+paths:
+  raw_data: "data/raw_data"
+  cbam_data: "data/cbam_data"
+  processed_data: "data/processed_data"
+  model_inputs: "data/model_inputs"
+  logs: "logs"
+  atlas_trade_repo: "../ATLAS-Trade-public"
+
+# ============================================================================
+# 2. YEARS & ECONOMICS (from original definitions.py section 2)
+# ============================================================================
+
+years:
+  start: 1990
+  end: 2024
+  base: 2015
+  usd_constant: 2017  # Target year for USD deflator
+
+# Currency conversion fallback: cet_units' EUR series only starts at 1999 (the euro's actual
+# accounting-currency inception on 1999-01-01), so utils.add_eur_column() cannot resolve any
+# year before that -- USD_<year> and EUR_<year> both need to be defined in cet_units for the
+# same year (or an earlier one) for the lookup to succeed. This block supplies manually curated
+# nominal USD->EUR exchange rates for such years instead of leaving v_eur blank.
+# Convention: for years before 1999, Eurostat/ECB proxy EUR using the historical ECU (European
+# Currency Unit) basket rate, since 1 EUR was fixed = 1 ECU at the moment of transition.
+# Only consulted for a year with NO cet_units resolution at all (exact-year match, no
+# nearest-year search) -- it does not override any year cet_units can already resolve.
+# Units: EUR per 1 USD (nominal, same-year), i.e. value_in_EUR = value_in_USD * rate.
+currency_conversion_fallback:
+  usd_to_eur:
+    1998: 0.89199  # 1/1.12109  # Source: https://ec.europa.eu/eurostat/documents/3217494/5691891/KS-BW-07-001-25-EN.PDF/31af19b1-70ea-42b5-ba1f-f533ffe32e02?version=1.0
+    1997: 0.88180  # 1/1.13404  # Source: https://ec.europa.eu/eurostat/documents/3217494/5691891/KS-BW-07-001-25-EN.PDF/31af19b1-70ea-42b5-ba1f-f533ffe32e02?version=1.0
+    1996: 0.78756  # 1/1.26975  # Source: https://ec.europa.eu/eurostat/documents/3217494/5691891/KS-BW-07-001-25-EN.PDF/31af19b1-70ea-42b5-ba1f-f533ffe32e02?version=1.0
+    1995: 0.76452  # 1/1.30801  # Source: Money, finance and the euro. page 12; URL: https://ec.europa.eu/eurostat/documents/3217494/5645213/KS-DQ-03-000-3A-FR.PDF/55a5ed57-5d32-4edd-9abe-babbae37f2a5
+    1994: 0.84068  # 1/1.18952  # Source: Money, finance and the euro. page 12; URL: https://ec.europa.eu/eurostat/documents/3217494/5645213/KS-DQ-03-000-3A-FR.PDF/55a5ed57-5d32-4edd-9abe-babbae37f2a5
+    1993: 0.85397  # 1/1.17100  # Source: Money, finance and the euro. page 12; URL: https://ec.europa.eu/eurostat/documents/3217494/5645213/KS-DQ-03-000-3A-FR.PDF/55a5ed57-5d32-4edd-9abe-babbae37f2a5
+
+# Transport data availability (UNCTAD data)
+transport_years:
+  - 2016
+  - 2017
+  - 2018
+  - 2019
+  - 2020
+  - 2021
+
+# Transport year mapping: which transport data to use for BACI years without data
+# Format: "start-end": target_year
+# For years 1995-2015, use 2016 transport data; for 2022-2024, use 2021 transport data
+transport_year_mapping:
+  "1995-2015": 2016
+  "2022-2024": 2021
+
+# Tariff data availability (BACI)
+tariff_years:
+  - 2001
+  - 2004
+  - 2007
+  - 2010
+  - 2013
+  - 2016
+  - 2019
+  - 2022
+
+# Tariff year mapping: which tariff data to use for BACI years without data
+tariff_year_mapping:
+  "1995-2002": 2001
+  "2023-2024": 2022
+
+transport_params: 
+  UNCTAD_transport_param: "Ad-valorem freight rate"
+  UNCTAD_transport_param_backup: "Per-unit freight rate (US$/kg)"
+  OECD_transport_param: "OECD_transport_ad-valorem"
+
+# Region types for A_3f aggregation (each type uses different region columns)
+# - REMIND: uses exp_region, imp_region
+# - ATLAS: uses exp_region_atlas, imp_region_atlas
+region_types:
+  - REMIND
+  - ATLAS
+
+# Explicit column mappings for each region type (used by A_3f aggregation)
+region_mappings:
+  REMIND:
+    exp_column: "exp_region"
+    imp_column: "imp_region"
+  ATLAS:
+    exp_column: "exp_region_atlas"
+    imp_column: "imp_region_atlas"
+
+# Additional region columns in the region mapping file (e.g., ATLAS_CODE, MP_CODE)
+# These will be processed alongside RegionCode to create additional exp_region_* and imp_region_* columns
+# Format: source_column_name: suffix (e.g., ATLAS_CODE: "atlas" creates exp_region_atlas, imp_region_atlas)
+additional_region_columns:
+  ATLAS_CODE: "atlas"
+
+# ============================================================================
+# 3. UNCTAD TRANSPORT COST PARAMETERS
+# ============================================================================
+
+unctad:
+  # Primary and backup transport cost metrics (prioritized in that order)
+  transport_cost_param: "Ad-valorem freight rate"
+  transport_cost_param_backup: "Per-unit freight rate (US$/kg)"
+  
+  # Years available in UNCTAD raw data
+  years: [2016, 2017, 2018, 2019, 2020, 2021]
+  
+  # Years to include in multi-year weighted average
+  multiyear_avg_years: [2017, 2018, 2019, 2020, 2021]
+  
+  # Columns to keep from raw UNCTAD data
+  key_columns:
+    - "FOB value (US$)"
+    - "Transport expenditure (US$)"
+    - "Per-unit freight rate (US$/kg)"
+    - "Transport work in ton-km"
+    - "Transport work in 1000 $-km"
+    - "Transport cost intensity in US$ per ton-km"
+    - "Transport cost intensity in US$ per 1000 $-km"
+    - "Kilograms"
+    - "Ad-valorem freight rate"
+    - "Unit value (US$/kg)"
+  
+  # UNM49 region codes to exclude (aggregates, not countries)
+  exclude_regions: [
+    "0", "0000", "5100", "5110", "5120", "5121", "5122", "5123", "5124", "5200", "5210",
+    "5220", "5221", "5222", "5223", "5300", "5310", "5320", "5330", "5340", "5350", "5400",
+    "5410", "5420", "5430", "5440", "5500", "5600", "5702", "5703", "5704", "5705", "5706",
+    "5900", "1400", "1410", "1411", "1412", "1420", "1430", "1431", "1432", "1433", "1434",
+    "1435", "1450", "1460", "1500", "1520", "1530", "1540", "1550", "1560", "1600", "1601",
+    "1610", "1611", "1612", "1613", "1614", "1615", "1620", "1630", "1631", "1632", "1633",
+    "1640", "1641", "1642", "1643", "1700", "2020", "2370", "2371", "2372", "2373", "2374",
+    "2411", "2412", "2413", "2415", "2420", "2422", "2423", "2611", "2621", "2622", "2623",
+    "2624", "2711", "3412", "3905", "3916", "3919"
+  ]
+  
+  # The named hs_codes_* lists the pipeline ACTIVELY processes (A_3b onward).
+  # To add/remove a material: define its hs_codes_* list below and add/remove its name here.
+  # (The UNCTAD raw-filter A_3a and the OECD bulk pre-filter use the broad union of ALL
+  #  hs_codes_* lists instead, so they do not need re-running when this active set changes.)
+  # NOTE: keep this consistent with the hs_chapters list further down.
+  active_hs_code_lists: ["hs_codes_iron_steel", "hs_codes_primary_plastics"]
+
+  # HS codes to keep for transport cost filtering. Each hs_codes_* list below is a named keep-list
+  # for one material; the active ones (see active_hs_code_lists above) are unioned into the
+  # per-chapter keep-list used by the A_3b transport-cost filters.
+  # Iron/steel only (HS 26 ores, 72 iron/steel, 73 articles of iron/steel).
+  hs_codes_iron_steel: [
+    "26", "2601",
+    "7201", "7202", "7203", "7204", "7205", "7206", "7207", "7208", "7209", "7210", "7211",
+    "7212", "7213", "7214", "7215", "7216", "7217", "7218", "7219", "7220", "7221", "7222",
+    "7223", "7224", "7225", "7226", "7227", "7228", "7229", "7230", "72",
+    "7301", "7302", "7303", "7304", "7305", "7306", "7307", "7308", "7309", "7310",
+    "7311", "7312", "7313", "7314", "7315", "7316", "7317", "7318", "7319", "7320", "7321",
+    "7322", "7323", "7324", "7325", "7326", "7327", "7328", "7329", "7330", "73"
+  ]
+
+  # Plastics (primary forms, HS 39) + synthetic rubber (HS 4002) for the primary-plastics
+  # composite good. Mirrors the primary-plastics product definitions in section 5b.
+  hs_codes_primary_plastics: [
+    "3901", "3902", "3903", "3904", "3905", "3906", "3907", "3908", "3909", "3910",
+    "3911", "3912", "3914", "39",
+    "4002", "40"
+  ]
+
+  # excluded HS codes due to not being used but kept for potential later use in other analyses (e.g. cement, other ores)
+  hs_codes_cement_25: [
+    "2501", "2502", "2503", "2504", "2505", "2506", "2507", "2508", "2509", "2510", "2511", 
+    "2512", "2513", "2514", "2515", "2516", "2517", "2518", "2519", "2520", "2521", "2522", 
+    "2523", "2524", "2525", "2526", "2527", "2528", "2529", "2530", "25"
+  ]
+  hs_codes_other_ores_26: [
+    "2601", "2602", "2603", "2604", "2605", "2606", "2607", "2608", "2609", "2610", "2611", 
+    "2612", "2613", "2614", "2615", "2616", "2617", "2618", "2619", "2620", "2621", "2622", 
+    "2623", "2624", "2625", "2626", "2627", "2628", "2629", "2630"
+    
+  ]
+  hs_codes_fuels_27: [
+   "2701", "2702", "2703", "2704", "2705", "2706", "2707", "2708", "2709", "2710", "2711", 
+   "2712", "2713", "2714", "2715", "2716", "2717", "2718", "2719", "2720", "2721", "2722", 
+   "2723", "2724", "2725", "2726", "2727", "2728", "2729", "2730", "27" # Exclude HS 27 (mineral fuels) as not relevant for steel transport cost calculation
+  ]
+  hs_codes_chemicals_inorganic_28: [
+   "2801", "2802", "2803", "2804", "2805", "2806", "2807", "2808", "2809", "2810", "2811", 
+   "2812", "2813", "2814", "2815", "2816", "2817", "2818", "2819", "2820", "2821", "2822",
+   "2823", "2824", "2825", "2826", "2827", "2828", "2829", "2830", "28"
+  ]
+  hs_codes_chemicals_organic_29: [
+   "2901", "2902", "2903", "2904", "2905", "2906", "2907", "2908", "2909", "2910", "2911",
+   "2912", "2913", "2914", "2915", "2916", "2917", "2918", "2919", "2920", "2921", "2922",
+   "2923", "2924", "2925", "2926", "2927", "2928", "2929", "2930", "29"
+  ]
+
+  hs_codes_medicaments_30: ["3003", "3004", "30"]
+  hs_codes_fertilizers_31: [
+    "3101", "3102", "3103", "3104", "3105", "3106", "3107", "3108", "3109", "3110", "3111", 
+    "3112", "3113", "3114", "3115", "3116", "3117", "3118", "3119", "3120", "3121", "3122", 
+    "3123", "3124", "3125", "3126", "3127", "3128", "3129", "3130", "3140", "3150", "3160", 
+    "3170", "3180", "3190", "3191", "31"
+  ]
+  hs_codes_dyeing_extracts_32: ["3208", "3209"]
+  hs_codes_plastics_39: [
+    "3901", "3902", "3903", "3904", "3905", "3906", "3907", "3908", "3909", "3910", "3911", 
+    "3912", "3913", "3914", "3915", "3916", "3917", "3918", "3919", "3920", "3921", "3922",
+    "3923", "3924", "3925", "3926", "39"
+  ]
+  hs_codes_rubber_40: [
+    "4001", "4002", "4003", "4004", "4005", "4006", "4007", "4008", "4009", "4010", "4011",
+    "4012", "4013", "4014", "4015", "4016", "4017", "40"
+  ]
+  hs_codes_furskins_43: ["4304"]
+  hs_codes_wood_54: ["5401", "5402", "5404", "5405", "5407", "54"]
+  hs_codes_paper_55: [
+    "5501", "5503", "5505", "5506", "5508", "5509", "5511", "5512", "5513", "5514", "5515",
+    "55"]
+  hs_codes_cordage_56: ["5607", "5608", "56"]
+  hs_codes_carpets_57: ["5703", "57"]
+  hs_codes_tire_59: ["5902", "5903", "59"]
+
+  hs_codes_copper_74: [
+    "7401", "7402", "7403", "7404", "7405", "7406", "7407", "7408", "7409", "7410", "7411",
+    "7412", "7413", "7414", "7415", "7416", "7417", "7418", "7419", "7420", "7421", "7422",
+    "7423", "7424", "7425", "7426", "7427", "7428", "7429", "7430", "74"
+  ]
+
+  hs_codes_nickel_75: [
+    "7501", "7502", "7503", "7504", "7505", "7506", "7507", "7508", "7509", "7510", "7511",
+    "7512", "7513", "7514", "7515", "7516", "7517", "7518", "7519", "7520", "75"
+  ]
+
+  hs_codes_aluminium_76: [
+    "7601", "7602", "7603", "7604", "7605", "7606", "7607", "7608", "7609", "7610", "7611",
+    "7612", "7613", "7614", "7615", "7616", "7617", "7618", "7619", "7620", "76"
+  ]
+
+  hs_codes_lead_77: [
+    "7701", "7702", "7703", "7704", "7705", "7706", "7707", "7708", "7709", "7710", "77"
+  ]
+
+  hs_codes_zinc_78: [
+    "7801", "7802", "7803", "7804", "7805", "7806", "7807", "7808", "7809", "7810", "78"
+  ]
+
+  hs_codes_tin_79: [
+    "7901", "7902", "7903", "7904", "7905", "7906", "7907", "7908", "7909", "7910", "79"
+  ]
+
+  hs_codes_other_metals_80: [
+    "8001", "8002", "8003", "8004", "8005", "8006", "8007", "8008", "8009", "8010", "80"
+  ]
+
+  hs_codes_tools_81: [
+    "8101", "8102", "8103", "8104", "8105", "8106", "8107", "8108", "8109", "8110","81"
+  ]
+
+  hs_codes_insulated_wire_85: ["8547", "85"]
+  hs_codes_mountings_90: ["9003", "90"] 
+  hs_codes_other_furniture_94: ["9403", "9405", "94"]
+  hs_codes_outdoor_sports_95: ["9506", "95"] 
+  hs_codes_miscellaneous_96: ["9606", "9608", "9615", "9619", "96"] 
+
+# ============================================================================
+# 4. STEEL PRODUCT DEFINITIONS (from original definitions.py section 3)
+# ============================================================================
+
+# HS2 chapters to include in pipeline
+# 26/72/73 = steel; 39/40 = plastics + synthetic rubber (primary plastics composite good)
+# Keep consistent with unctad.active_hs_code_lists (the HS2 prefixes of the active keep-lists).
+hs_chapters: [26, 39, 40, 72, 73]
+
+# ============================================================================
+# 5. WORLDSTEEL PRODUCT DEFINITIONS (from original definitions.py section 3b)
+# ============================================================================
+
+ws_product_categories: [
+  "P01_crude", "P02_ingots", "P03_ccast", "P04_licast", 
+  "P08_hotrolled", "P09_hotrolled_long", "P10_hotrolled_flat", 
+  "P11_tracks", "P12_heavysec", "P13_lightsec", "P14_rebar", "P15_hotrollnonrebar","P16_wirerod", 
+  "P17_hotrolledplate", "P18_hotrolledcoil", "P19_elsheet", 
+  "P20_tinmill", "P21_othersheet_metcoat", "P22_othersheet_nonmetcoat", 
+  "P23_tubular", "P24_seamless-tubes", "P25_welded-tubes",
+  "P26_pigiron", "P27_driron", "P28_ironore",
+]
+
+# Individual product definitions (HS6 codes)
+# These are the base building blocks for all aggregated categories
+worldsteel_products: 
+  P02_ingots: [720610, 720690, 721810, 722410]
+  P03_ccast: [720711, 720712, 720719, 720720, 721890, 721891, 721899, 722490]
+  P04_licast: []  # Liquid cast (empty)
+  P11_tracks: [730210, 730230, 730240, 730290]
+  P12_heavysec: [721631, 721632, 721633, 721640, 721650]
+  P13_lightsec: [721610, 721621, 721622, 722240, 722870]
+  P14_rebar: [721310, 721420]
+  P15_hotrollnonrebar: [721410, 721430, 721440, 721450, 721460, 721491, 721499,  722210, 722211, 722219, 722810, 722820, 722830, 722840, 722860, 722880]
+  P16_wirerod: [721320, 721331, 721339, 721341, 721349, 721350, 721391, 721399, 722100, 722710, 722720, 722790]
+  P17_hotrolledplate: [720840, 720841, 720842, 720843, 720844, 720845, 721921, 721922, 721923, 721924, 720851, 720852, 720853, 720854]
+  P18_hotrolledcoil: [720810, 720811, 720812, 720813, 720814, 720821, 720822, 720823, 720824, 720825, 720826, 720827, 720831, 720832, 720833, 720834, 720835, 720836, 720837, 720838, 720839, 720890, 721111, 721112, 721113, 721114, 721119, 721911, 721912, 721913, 721914, 721990, 722011, 722012, 722090, 722530, 722540, 722691]
+  P19_elsheet: [722510, 722511, 722519, 722610, 722611, 722619]
+  P20_tinmill: [721011, 721012, 721050, 721210]
+  P21_othersheet_metcoat: [721020, 721030, 721031, 721039, 721041, 721049, 721060, 721061, 721069, 721090, 721220, 721221, 721260, 721229, 721230, 721250, 722590, 722591, 722592, 722599, 722699]
+  P22_othersheet_nonmetcoat: [721070, 721240]
+  P24_seamless-tubes: [730410, 730420, 730431, 730439, 730441, 730449, 730451, 730459, 730490]
+  P25_welded-tubes: [730511, 730512, 730519, 730520, 730531, 730539, 730590, 730610, 730620, 730630, 730640, 730650, 730660, 730690]
+  P26_pigiron: [720110, 720120, 720130, 720140, 720150]
+  P27_driron: [720310, 720390]
+  P28_ironore: [260111, 260112, 260120]
+  NA_coldrolled_flat: [720911, 720912, 720913, 720914,  720915, 720916, 720917, 720918, 720925, 720926, 720927, 720928, 720931, 720932, 720933, 720921, 720922, 720923, 720924, 720934, 720941, 720942, 720943, 720944, 720990, 721121, 721122, 721123, 721129, 721130, 721141, 721149, 721190, 721931, 721932, 721933, 721934, 721935, 722020, 722520, 722550, 722620, 722692, 722693, 722694]
+  NA_coldrolled_long: [721510, 721520, 721530, 721540, 721550, 721590, 721660, 721661, 721669, 721691, 721699, 721690, 722220, 722230, 722850, 7301]
+  NA_scrap: [720410, 720421, 720429, 720430, 720441, 720449, 720450]
+  NA_wire: [721710, 721711, 721712, 721713, 721719, 721720, 721721, 721722, 721723, 721729, 721730, 721731, 721732, 721733, 721739, 721790, 722300, 722910, 722920, 722990]
+  NA_excl: [720211, 720219, 720221, 720229, 720230, 720241, 720249, 720250, 720260, 720270, 720280, 720291, 720292, 720293, 720299, 720510, 720521, 720529]  # Placeholder for any products not categorized above
+# Composite categories (aggregates of individual products, calculated by src/utils.py)
+# These are defined declaratively for reference
+worldsteel_composites:
+  # HS chapters
+  HS26: [26]
+  HS72: [72]
+  HS73: [73]
+  # Crude products
+  P01_crude: ["P02_ingots", "P03_ccast", "P04_licast"]
+  # Hot-rolled products
+  P09_hotrolled_long: ["P11_tracks", "P12_heavysec", "P13_lightsec", "P14_rebar", "P15_hotrollnonrebar", "P16_wirerod"]
+  P10_hotrolled_flat: ["P17_hotrolledplate", "P18_hotrolledcoil", "P19_elsheet"]
+  P08_hotrolled: ["P09_hotrolled_long", "P10_hotrolled_flat"]
+  # Tubular products
+  P23_tubular: ["P24_seamless-tubes", "P25_welded-tubes"]
+  NA_flw: ["NA_coldrolled_flat", "NA_coldrolled_long", "NA_wire"] # all flat, long and wire products that are not included in the WorldSteel product definitions and thus should not be counted in the trade to worldsteel mapping
+
+# Mapping of HS6 codes to WorldSteel product categories
+# Used by categorisation rules and analysis
+hs_to_worldsteel_map:
+  individual:
+    ingots: "P02_ingots"
+    ccast: "P03_ccast"
+    tracks: "P11_tracks"
+    heavysec: "P12_heavysec"
+    lightsec: "P13_lightsec"
+    rebar: "P14_rebar"
+    hotrollnonrebar: "P15_hotrollnonrebar"
+    wirerod: "P16_wirerod"
+    hotrolledplate: "P17_hotrolledplate"
+    hotrolledcoil: "P18_hotrolledcoil"
+    elsheet: "P19_elsheet"
+    tinmill: "P20_tinmill"
+    othersheet_metcoat: "P21_othersheet_metcoat"
+    othersheet_nonmetcoat: "P22_othersheet_nonmetcoat"
+    # tubular (P23 = P24 + P25) is listed under composite only; listing it here as well
+    # tagged tube codes twice and doubled q/v of the "tubular" category in A_3e
+    seamless-tubes: "P24_seamless-tubes"
+    welded-tubes: "P25_welded-tubes"
+    pigiron: "P26_pigiron"
+    driron: "P27_driron"
+    ironore: "P28_ironore"
+    HS72: "HS72"
+    HS73: "HS73"
+    HS26: "HS26"
+    scrap: "NA_scrap"
+    NA_excl: "NA_excl"
+    NA_flw: "NA_flw"
+
+
+  composite:
+    NA: "NA_all"
+    crude: "P01_crude"
+    hotrolled_flat: "P10_hotrolled_flat"
+    hotrolled_long: "P09_hotrolled_long"
+    hotrolled: "P08_hotrolled"
+    tubular: "P23_tubular"
+
+# ============================================================================
+# 5b. PRIMARY PLASTICS PRODUCT DEFINITIONS (primary-plastics composite good)
+# ============================================================================
+# HS6 codes for primary-form plastics (HS 39) and synthetic rubber (HS 40),
+# derived from UNEP NGP "SelectedCOMCodes" (Type == "Primary"), with the HS4
+# parents expanded to their HS6 children present in BACI HS92. Per-polymer keys
+# come from the source "Polymer Type" column. These mirror the worldsteel_products
+# structure and are consumed by the same categoriser in src/utils.py.
+plastics_materials:
+  PP: [390210, 390220, 390230, 390290]
+  PS: [390311, 390319, 390320, 390330, 390390]
+  PVC: [390410, 390421, 390422, 390430, 390440, 390450, 390461, 390469, 390490]
+  LDPE: [390110]
+  HDPE: [390120]
+  PET: [390760]
+  Polyester: [390791, 390799]
+  plastics_other: [390130, 390190, 390511, 390519, 390520, 390590, 390610, 390690,
+                   390710, 390720, 390730, 390740, 390750, 390810, 390890, 390910,
+                   390920, 390930, 390940, 390950, 391000, 391110, 391190, 391211,
+                   391212, 391220, 391231, 391239, 391290, 391400]
+  synthetic_rubber: [400211, 400219, 400220, 400231, 400239, 400241, 400249, 400251,
+                     400259, 400260, 400270, 400280, 400291, 400299]
+
+# Composite plastics categories (aggregates of the per-polymer products above),
+# expanded by src/utils.py load_config() the same way as worldsteel_composites.
+plastics_composites:
+  # plastics vs rubber split
+  primary_polymers: ["PP", "PS", "PVC", "LDPE", "HDPE", "PET", "Polyester", "plastics_other"]
+  primary_rubber: ["synthetic_rubber"]
+  # full composite primary-plastics good
+  primary_plastics: ["primary_polymers", "primary_rubber"]
+
+# Mapping of plastics category names to product/composite keys (mirrors
+# hs_to_worldsteel_map). Individual codes are multi-tagged with their per-polymer
+# category AND the composite categories, so a single HS6 code yields per-polymer,
+# plastics-vs-rubber, and full-composite rows in one categorisation pass.
+hs_to_plastics_map:
+  individual:
+    PP: "PP"
+    PS: "PS"
+    PVC: "PVC"
+    LDPE: "LDPE"
+    HDPE: "HDPE"
+    PET: "PET"
+    Polyester: "Polyester"
+    plastics_other: "plastics_other"
+    synthetic_rubber: "synthetic_rubber"
+  composite:
+    primary_polymers: "primary_polymers"
+    primary_rubber: "primary_rubber"
+    primary_plastics: "primary_plastics"
+
+# ============================================================================
+# PLASTICS MFA INGEST (remind-mfa outputs: A_4c production, A_6c fabrication demand)
+# ============================================================================
+# The material filter keeps polymers + rubbers and drops textile fibres so the
+# mass scope matches the traded `primary_plastics` composite good (UNEP NGP
+# primary codes; fibres are not part of the traded primary-forms scope).
+plastics_mfa:
+  exclude_materials: ["Other fibre", "PET fibre", "Polyamide fibre"]
+
+# ============================================================================
+# STEEL MFA INGEST (remind-mfa output: A_6 fabrication demand)
+# ============================================================================
+# Region resolution of the remind-mfa steel data (A_6 fabrication demand, A_6d scrap): "iso3" or "H12".
+# - iso3: A_6 / A_6d map countries to REMIND/ATLAS regions via the combined region mapping.
+# - H12: the data is already at REMIND region resolution. The ATLAS outputs that need
+#   country-level MFA data (A_5b ATLAS, A_5d ATLAS, A_6b ATLAS, A_11d ATLAS) are skipped,
+#   and A_6d only writes its REMIND table (no ISO3 / ATLAS table).
+steel_mfa:
+  region_resolution: iso3
+
+# Categories to exclude from HS chapter-level aggregation (A_3e)
+# Use the keys of worldsteel_products (e.g. "NA_scrap", "P26_pigiron"), not the
+# hs_to_worldsteel_map.individual subkeys -- A_3e looks them up in worldsteel_products.
+# These HS6 codes will be filtered out before HS chapter aggregation (HS{chapter}_core).
+# Pig iron and DRI are excluded because they are pre-products, not steel.
+a3e_hs_chapter_exclude_categories: ["NA_scrap", "NA_excl", "P26_pigiron", "P27_driron"]
+
+# ============================================================================
+# A_3H EXPORT PRODUCT-MIX INDEX
+# ============================================================================
+# Splits each exporter region's export unit value (EUR/t) into a product-mix effect
+# and a within-product price effect at HS6 level (src/pre_processing/A_3h_export_mix_index.py).
+# Scope matches A_3e's HS{chapter}_core exactly: every HS6 code of the chapter minus
+# a3e_hs_chapter_exclude_categories (so HS72_core = steel products, no scrap, ferro-alloys,
+# pig iron or DRI).
+# Read by ATLAS-Trade's calibration when CALIB_PRICE_BASIS = "mix_adjusted".
+export_mix_index:
+  hs_chapters: [72]
+  # Category-level breakdown (subkeys of hs_to_worldsteel_map.individual); used for the
+  # coarser category mix index only. Scope codes in none of these are labelled other_HS<ch>.
+  leaf_categories: [ingots, ccast, heavysec, lightsec, rebar, hotrollnonrebar, wirerod,
+                    hotrolledplate, hotrolledcoil, elsheet, tinmill, othersheet_metcoat,
+                    othersheet_nonmetcoat, NA_flw]
+  # Steel grade by HS4 range (inclusive); in-scope codes outside these ranges are "carbon".
+  grades:
+    iron: [[7201, 7201], [7203, 7203]]
+    stainless: [[7218, 7223]]
+    alloy: [[7224, 7229]]
+  min_cell_tonnes: 10      # exporter x importer x HS6 cells below this are dropped from the FE regression
+  fe_max_iter: 2000        # alternating-projections iterations for the 3-way fixed-effects regression
+  fe_tol: 1.0e-9           # convergence: max absolute change of any fixed effect between iterations
+
+
+# ============================================================================
+# A_3D2 OUTLIER DETECTION & CORRECTION
+# ============================================================================
+# Detects and auto-corrects isolated single-year quantity/value reporting errors in BACI
+# bilateral HS6 trade series (src/pre_processing/A_3d2_outlier_correction.py). Only two
+# "obvious" cases are ever auto-corrected -- quantity_culprit and value_culprit (one field
+# wildly off-trend while the other stays tightly on-trend). both_move and other cases are
+# always logged to the audit file but never modified.
+outlier_correction:
+  price_ratio_threshold: 100.0          # symmetric deviation max(p/ref, ref/p) to flag a candidate
+  clean_variable_max_deviation: 6.0   # max allowed deviation for the "on-trend" field to be trusted
+  min_history_years: 4                # min priceable years in a series to be eligible at all
+  min_reference_points: 2             # min clean neighbor-years within window to trust a reference
+  reference_window_years: 7           # centered calendar-year window (+/- 2) for the reference median
+  require_both_calendar_neighbors_A3d: false  # year-1 AND year+1 must both be real reported rows
+  require_both_calendar_neighbors_A3e: false   # year-1 AND year+1 must both be real reported rows
+  max_consecutive_run_length_correctable: 2  # runs longer than this are logged only, never auto-corrected
+  materiality_floor_usd_thousand: 500    # min raw trade value (v, thousand USD) to be correction-eligible
+
+# ============================================================================
+# A_3D2 CROSS-COUNTRY CHECK (p_ratio_t / p_ratio_c) -- the heart of filtering
+# ============================================================================
+# Replaces A_3d2's own Pass-1 screen (src/pre_processing/
+# A_3d2_cross_country_correction.py). A row only
+# becomes a candidate at all if BOTH:
+#   p_ratio_t (temporal -- today's existing price_ratio, a series vs. its own history
+#              across years) > p_ratio_t_threshold, AND
+#   p_ratio_c (cross-country -- new, a flow vs. what OTHER countries paid/charged for
+#              the same product/category in the SAME year, see
+#              src/pre_processing/cross_country_price_reference.py) > p_ratio_c_threshold
+# Everything downstream (bucket classification, clean-band, materiality floor,
+# neighbor/history gates, run-length exclusion) is unchanged, reusing each level's
+# existing, untouched _classify_candidates(). min_reference_countries is the minimum
+# COMBINED distinct-country count (other importers for the same exporter + other
+# exporters for the same importer) required for p_ratio_c to be defined at all.
+outlier_correction_cross_country_A3d:
+  p_ratio_t_threshold: 100.0
+  p_ratio_c_threshold: 100.0
+  min_reference_countries: 10
+
+# ============================================================================
+# 8. TRACE CONFIGURATION
+# ============================================================================
+
+trace:
+  # input directory -> config/paths.py TRACE_INPUT
+  default_year: 2030
+  fallback_year: 2050
+  ore_cost_EUR_per_t: 154.23  # 97 EUR/t Fe content * 1.59 t ore per t Fe; shared by REMIND and ATLAS TRACE workflows
+
+# ============================================================================
+# 9b. STEEL-IQ GREY SUPPLY CURVES CONFIGURATION
+# ============================================================================
+
+steel_iq:
+  # input directory -> config/paths.py STEEL_IQ_INPUT
+  product: "steel"
+  route_groups:
+    fossil_unabated: ["fossil_unabated"]
+    scrap_eaf: ["scrap_eaf"]
+    combined: ["fossil_unabated", "scrap_eaf"]
+  # A_11d: future-year projection settings (zero-anchored best-fit selection). The growth scenario itself is *not* set here --
+  # it's read from remind.default[0] below, so changing that one key changes both.
+  projection:
+    # which Steel-iq scenarios' curves get stretched into future years -- each keeps its own
+    # scenario label on the projected years. Entries are the Steel-iq scenario folder names
+    # without the "scenario_" prefix (A_11a discovers modes from those folders); any scenario
+    # not listed here stays baseline-only. Keep in sync when new scenario folders are added.
+    base_modes:
+      - "baseline_2026"
+      - "iron_ore_up5"
+      - "iron_ore_up10"
+      - "iron_ore_up15"
+      - "iron_ore_up37_5"
+      - "iron_ore_up50"
+      - "coking_coal_and_coal_up10"
+      - "coking_coal_and_coal_up20"
+      - "coking_coal_and_coal_up30"
+      - "coking_coal_and_coal_up50"
+      - "coking_coal_and_coal_up75"
+      - "coking_coal_and_coal_up100"
+      - "combined_iron5_coal10"
+      - "combined_iron10_coal20"
+      - "combined_iron15_coal30"
+      - "combined_iron25_coal50"
+      - "combined_iron37_5_coal75"
+      - "combined_iron50_coal100"
+      # mu_75/85/95: Steel-iq run remind_mfa_carbon_price_zero_2025_2027 with minimum plant
+      # utilisation 0.75 / 0.85 / 0.95 (2026 curves; from the steel-iq-v3 output, 2026-12-08)
+      - "baseline_2026_mu_75"
+      - "baseline_2026_mu_85"
+      - "baseline_2026_mu_95"
+    years: [2030, 2035, 2040, 2045, 2050]
+    route_group_to_a5b_column:
+      # `combined` = fossil_unabated + scrap_eaf Steel-iq plants (no DRI-H2/DRI-NG), so its target
+      # is REMIND's Total minus DRI (A_5b's derived non_dri_steel_demand_mt), not the Total.
+      # (Old behaviour: map back to "raw_steel_demand_mt".)
+      combined: "non_dri_steel_demand_mt"
+      scrap_eaf: "SCRAP_EAF"
+      fossil_unabated: "BF_BOF"
+      # `total`: same plants as `combined`, target incl. DRI. Used as-is with quantity_basis
+      # remind_production (raw_steel_demand_mt is not income-capped in A_5d); with
+      # steel_iq_capacity, total = the combined capacity target x REMIND's raw total / non-DRI
+      # production of that year (A_11d build_capacity_plan). See target_groups below.
+      total: "raw_steel_demand_mt"
+    # A_11d-only route groups: same Steel-iq plants (A_11a CSV) as the mapped route group, only
+    # the quantity target differs. MIC3 tracks use the mapped group's cost shifts. `total` is for
+    # ATLAS green-grey runs with --green-grey-share-mode single-fossil, where fossil serves all
+    # demand incl. REMIND's DRI share.
+    target_groups:
+      total: "combined"
+    # How A_11d builds the `combined` curves (`total` is not affected):
+    #   "merged_ladder" -- per scenario/region/year, the fossil_unabated and scrap_eaf plant ladders
+    #                      (A_11e-scaled), each stretched to its own A_11d max, are pooled by price
+    #                      and refitted (free selection); combined max = fossil + scrap max. Regions
+    #                      with one route only and MIC3 tracks keep the plant-ladder fit.
+    #   "plant_ladder"  -- fit the combined plant ladder with its own quantity target.
+    #   "sum_of_fits"   -- horizontal sum of the fitted fossil_unabated + scrap_eaf curves, refitted
+    #                      (the sum is not convex, so the refit can lie above a part; tested
+    #                      2026-11-25: no improvement for ATLAS). Was `combined_from_parts: true`.
+    combined_method: "merged_ladder"
+    # A_5d caps the income-group CAGR of three columns -- non_dri_steel_demand_mt (combined),
+    # BF_BOF (fossil_unabated) and SCRAP_EAF (scrap_eaf) -- against GEM capacity bounds (see
+    # income_cagr_cap below); every other column stays REMIND-raw. true = use A_5d's files;
+    # false = raw A_5b (uncapped), useful for A/B comparison.
+    apply_income_cap: true
+    # What each A_11d curve's quantity axis (max_supply_Mt) means:
+    #   "remind_production" -- every curve ends at REMIND's (A_5d) production of its route group:
+    #                          baseline at BASELINE_YEAR 2025, projected years at that year.
+    #   "steel_iq_capacity" -- curves end at Steel-iq plant capacity: the baseline keeps Steel-iq's
+    #                          own capacity (floored at WorldSteel production), projected years grow
+    #                          it with REMIND's income-capped growth (see capacity_basis below).
+    quantity_basis: "steel_iq_capacity"
+    # Only used with quantity_basis "steel_iq_capacity" (A_11d build_capacity_plan):
+    capacity_basis:
+      # Correction of the Steel-iq baseline capacity before the curves are fitted:
+      #   "country_reconciliation" -- per-country (iso3) reconciliation of the plant ladder against
+      #                               WorldSteel production, OECD and GEM capacity (A_11e, see
+      #                               country_reconciliation below); plant capacities are scaled
+      #                               before A_11d builds its ladders.
+      #   "worldsteel_floor"       -- old rule: a region's total raised to its max WorldSteel
+      #                               production over worldsteel_floor_years (routes scaled alike).
+      #   "none"                   -- Steel-iq capacity as exported.
+      baseline_adjustment: "country_reconciliation"
+      # Baseline floor ("worldsteel_floor" only): a region's Steel-iq total capacity is raised to
+      # its max WorldSteel (A_4) production over these years when below it.
+      worldsteel_floor_years: [2022, 2023, 2024]
+      # WorldSteel category for the floor and for P_c of the country reconciliation
+      worldsteel_category: "P01_crude"
+      # "country_reconciliation" only (A_11e). Per country: P = max WorldSteel production over
+      # production_years, S = Steel-iq capacity of the reference ladder, O / G = max OECD / GEM
+      # capacity from the first production year to the latest year, N = GEM capacity of operating units started in the last new_unit_years years.
+      #   under (S < P/u_max): K = max(P/u_max, min(max(O, G), P/u_ref))
+      #   idle  (S > P/u_min): K = min(S, P/u_ref + N)       [idle_rule "squeeze"]
+      #                        K = S                          [idle_rule "keep", or iso3 listed in
+      #                                                        keep_steel_iq_iso3]
+      #   steel_iq_share_iso3 {iso3: share}: K = share * S (overrides the rules above)
+      #   otherwise, or no WorldSteel row: K = S
+      # Plants of c are scaled by K/S; K of countries without plants is spread over the whole
+      # ladder of their region (every plant x (1 + A_r / K_r)). Factors fixed from the reference
+      # ladder, applied to all scenarios and years.
+      country_reconciliation:
+        # plant list the country factors are derived from (applied to every scenario)
+        reference_scenario: "baseline_2026_mu_85"
+        reference_year: 2026
+        production_years: [2022, 2023, 2024]
+        u_ref: 0.78   # world utilisation 2022 (WorldSteel production / OECD capacity)
+        u_max: 0.95
+        u_min: 0.50
+        new_unit_years: 2
+        idle_rule: "squeeze"
+        # idle but kept at Steel-iq capacity: low 2022-24 output (energy prices, market), plants exist
+        keep_steel_iq_iso3: ["VEN", "MAR", "QAT", "GRC", "BGR", "BIH", "AZE", "TUN", "PRK"]
+        steel_iq_share_iso3: {"SYR": 0.5}
+      # Scrap-EAF target per period: "level" = REMIND's raw scrap growth AND at least REMIND's raw
+      # SCRAP_EAF level that year; "growth" = REMIND's raw scrap growth only.
+      scrap_target: "level"
+      # EAFs inside Steel-iq's fossil_unabated route are switched to scrap first (uncapped growth,
+      # removed from fossil outside its CAGR bound); once that pool is used up, new scrap capacity is
+      # limited by the GEM EAF/IF income-group bound (A_5d capping trace).
+      switch_fossil_eaf: true
+      # Additions (switch + new build) may not lift the scrap curve above A_6d available scrap;
+      # existing Steel-iq scrap capacity is never cut.
+      scrap_cap_on_additions: true
+
+# ============================================================================
+# 9c. MIC3 (FORECAST) INDUSTRY-MODEL COST SHIFTS FOR THE STEEL-IQ CURVES
+# ============================================================================
+
+mic3:
+  # input directory -> config/paths.py MIC3_INPUT / input_set. With enabled: false, A_11d runs
+  # exactly as without MIC3 (no mic3_* scenario tracks, no dependency on the MIC3 files).
+  enabled: true
+  input_set: "MIC3_Baseline"
+  # MIC3 "scenario" ids -> labels used in the A_12a outputs and in `tracks` below
+  scenario_labels: {"1": "baseline", "2": "policy"}
+  baseline_label: "baseline"
+  # MIC3 year matched to the Steel-IQ "baseline" (2026) curve; the shifts are differences to it
+  anchor_year: 2025
+  # REMIND regions whose Steel-IQ plants (matched via iso3) get the MIC3 shift
+  regions: ["EUR"]
+  # MIC3 cost (production-weighted) that shifts each A_11d route-group file. The shift is parallel:
+  # one delta per track and year, added to every plant in the MIC3 regions, no re-ranking. MIC3 only
+  # has product-group costs, which include its route switches (e.g. to CCS/DRI in the policy
+  # scenario), so they are read as the cost change of the region's steel supply as a whole.
+  route_group_cost: {combined: total, fossil_unabated: raw, scrap_eaf: secondary}
+  # Refit a shifted curve with the functional form A_11d selected for baseline_2026 (same region,
+  # year), so tracks differ by the MIC3 shift only. false = free best-fit selection per curve.
+  keep_base_fit_model: true
+  # Additive EUR/t shift per track, route group and year (MIC3 costs are partial, e.g. no scrap, so
+  # only differences are used):
+  #   trend: true   delta(t) = cost_scen(t) - cost_base(anchor_year)
+  #   trend: false  delta(t) = cost_scen(t) - cost_base(t)
+  # Each track becomes an A_11d scenario, selectable in ATLAS as steel_iq-<track>.
+  tracks:
+    mic3_baseline:       {scenario: "baseline", trend: true}
+    mic3_policy:         {scenario: "policy",   trend: true}
+    mic3_policy_notrend: {scenario: "policy",   trend: false}
+
+# ============================================================================
+# 10. REMIND STEEL DEMAND DATA
+# ============================================================================
+
+remind:
+  # REMIND scenarios to process
+  scenarios: ["NPi2025", "PkBudg650", "PkBudg750", "PkBudg1000"]
+
+  default: ["PkBudg1000"]
+
+  # input directory -> config/paths.py REMIND_INPUT
+
+  # Variables for share calculations
+  numerator_variables:
+    - "Production|Industry|Steel|+|BF-BOF"
+    - "Production|Industry|Steel|+|BF-BOF-CCS"
+    - "Production|Industry|Steel|+|DRI-H2-EAF"
+    - "Production|Industry|Steel|+|DRI-NG-EAF"
+    - "Production|Industry|Steel|+|DRI-NG-EAF-CCS"
+    - "Production|Industry|Steel|+|SCRAP-EAF"
+  denominator_variable: "Production|Industry|Steel"
+
+# ============================================================================
+# 10a. STEEL CAPACITY DATA (A_5e GEM, A_5f OECD)
+# ============================================================================
+# Raw steelmaking-capacity sources, processed to REMIND-12 / ATLAS-27 regions with yearly and
+# rolling 5-year growth rates. The GEM series (A_5e) feeds the income-group CAGR caps (section 10b).
+# The OECD series (A_5f, ISO3 level only) has no BOF/EAF split; A_11e uses it as a capacity
+# reference next to GEM.
+oecd_capacity:
+  # input directory -> config/paths.py OECD_STEEL_CAPACITY
+  # OECD data explorer download of dataflow OECD.STI.SIP DSD_STEEL_CAPACITY@DF_CRUDE_STEEL
+  # (EQUIPMENT = _T total, Millions of tonnes, annual). Rename the download to this file name.
+  file: "OECD_crude_steel_capacity.csv"
+
+gem_capacity:
+  # input directory -> config/paths.py GEM_TRACKER
+  # Global Energy Monitor, Global Iron and Steel Tracker: unit-level steel furnaces (BOF / EAF /
+  # induction / open hearth) plus the plant-level file (start dates, plant capacities).
+  steel_unit_file: "Steel_unit_data_Global_Iron_and_Steel_Tracker_June_2026_V1.xlsx"
+  plant_file: "Plant-level_data_Global_Iron_and_Steel_Tracker_June_2026_V1.xlsx"
+  years:
+    start: 1990
+    end: 2025
+  # Unit statuses that count towards the capacity stock (announced / construction / cancelled are excluded)
+  stock_statuses:
+    - "operating"
+    - "operating pre-retirement"
+    - "mothballed"
+    - "mothballed pre-retirement"
+    - "retired"
+
+# ============================================================================
+# 10b. INCOME-GROUP CAGR CAPPING (A_5c / A_5d)
+# ============================================================================
+# Caps the 5-year CAGR of three REMIND series (A_5b) against empirically observed historical
+# steelmaking-CAPACITY growth bounds per World Bank income group (see A_5c/A_5d module docstrings
+# for the full method). Each series is capped with the GEM capacity of the matching technology:
+#   non_dri_steel_demand_mt (Steel-iq `combined` curve)      -> GEM combined capacity
+#   BF_BOF                  (Steel-iq `fossil_unabated`)     -> GEM BOF capacity
+#   SCRAP_EAF               (Steel-iq `scrap_eaf`)           -> GEM EAF + induction furnace capacity
+# Thresholds are World Bank FY2027 GNI-per-capita bands (Atlas method, current USD) applied as fixed
+# real cutoffs against f_gdp.cs3r's constant-2017 Int$PPP series -- an orientation, not an exact
+# WB reclassification (the currency methodology differs).
+income_cagr_cap:
+  gdp_ssp_scenario: "SSP2"
+  fallback_band: "Lower-middle income"  # substituted for any band with zero historical observations
+  thresholds_usd_per_capita:
+    low_max: 1175
+    lower_middle_max: 4635
+    upper_middle_max: 14375
+  # A_5b/A_5d column -> capacity technology (A_5e technology names: BOF, EAF_IF, combined)
+  series_to_technology:
+    non_dri_steel_demand_mt: "combined"
+    BF_BOF: "BOF"
+    SCRAP_EAF: "EAF_IF"
+  historical:
+    window_years: 5           # rolling windows, one per base year
+    start_year: 2000          # first window base year: no window uses a year before it (2000 -> first window 2001-2005 = capacity 2000 -> 2005)
+    end_year: 2025            # last window end year
+    min_window_end_year: 1991 # only windows ending at/after this year set the bounds (2010 = "reliable years only")
+    exclude_cagr_above: 0.20  # drop small-base outlier CAGRs above this before taking min/max
+    trim_extremes: 2          # then drop this many lowest and highest windows per (technology, income band) before min/max
+    cagr_column: "avg_yearly_growth"  # or "cagr_compound" (compounded equivalent of the 5-year window)
+  # A_5d: after the income caps, SCRAP_EAF is capped at REMIND-MFA available scrap (A_6d REMIND
+  # value_mt = scrap_pool__steel_production_scrap_based, incl. forming/manufacturing scrap),
+  # same for every REMIND scenario. from_year 2025 also caps the 2025 anchor A_11d rebases its
+  # baseline curve on (2030 would keep that anchor REMIND-raw).
+  scrap_availability_cap:
+    enabled: true
+    from_year: 2025
+    column: "value_mt"
+
+# ============================================================================
+# 10c. ATLAS REGION MIRROR (A_7 ONLY - pragmatic ATLAS region expansion)
+# ============================================================================
+# Simplified, hardcoded ATLAS-region -> REMIND-region mapping used ONLY to build
+# the "mirrored" ATLAS-level output for A_7 (broadcasting each REMIND region's
+# CO2 intensities/shares down to its ATLAS child regions). This is a pragmatic
+# override of the authoritative many-to-many ATLAS<->REMIND crosswalk in
+# data/processed_data/Combined_REMIND_ATLAS_unm49_iso3_region_mapping.csv,
+# simplified here to a strict one ATLAS-region -> one REMIND-region assignment.
+# Do NOT use this mapping outside of A_7 - other stages should keep using the
+# combined mapping CSV via region_types/region_mappings/additional_region_columns.
+#
+# A_5b's ATLAS output (a_5b_atlas_regional_aggregation) used to be built from
+# this same mapping, but is now computed instead by ISO3-level MFA-weighted
+# downscaling against each country's true REMIND region (see
+# src/pre_processing/A_5b_ATLAS_regional_aggregation.py) -- correctly handling
+# the 4 ATLAS regions that straddle two REMIND regions, which this mapping
+# cannot. That module deliberately does NOT carry over the KOR -> JPN override
+# below; if it's ever wanted there again, reintroduce it as an explicit
+# per-ISO3 exception rather than restoring this mapping.
+#
+# NOTE: KOR -> JPN is a deliberate override, still used by A_7 only. Korea's
+# standard REMIND-H12 classification is OAS, but its steel/DRI technology
+# trajectory is judged to track Japan's more closely than the broad OAS
+# bucket. This is intentional, not an error - do not "fix" it to OAS.
+atlas_region_mirror:
+  mapping:
+    EAF: SSA
+    WSA: SSA
+    SAF: SSA
+    GCC: MEA
+    NAC: MEA
+    RME: MEA
+    CAM: LAM
+    MEX: LAM
+    BRA: LAM
+    SAM: LAM
+    SSM: LAM
+    OZE: CAZ
+    CAN: CAZ
+    WAS: OAS
+    SEA: OAS
+    IDN: OAS
+    RUS: REF
+    REF: REF
+    UKR: REF
+    NEU: NEU
+    TUR: NEU
+    IND: IND
+    EUR: EUR
+    USA: USA
+    JPN: JPN
+    KOR: JPN
+    CHA: CHA
+
+# ============================================================================
+# 11. MFA FABRICATION DATA
+# ============================================================================
+# input file -> config/paths.py MFA_INPUT_DIRECTORY (no other MFA config params)
+
+# ============================================================================
+# 12. CBAM DATA
+# ============================================================================
+
+cbam:
+  # CO2 intensities input file -> config/paths.py CBAM_CO2
+
+  # Technologies to include
+  technologies: ["SCRAP-EAF", "DRI-EAF", "BF-BOF", "default"]
+  
+  # Column mapping from CBAM file
+  region_column: "region"
+
+# ============================================================================
+# 13. EU ETS PRICE PROJECTIONS DATA
+# ============================================================================
+
+ets:
+  # price projections + CBAM factor input files -> config/paths.py ETS_PRICE / ETS_CBAM_FACTOR
+
+  # Year range for ETS data (hardcoded in processing, but configurable here for reference)
+  # Actual years will be filtered in processing to match this range
+  years:
+    start: 2023
+    end: 2050
+  
+  # Bounds to include (LOW, MID, HIGH, MAX, MIN, etc.)
+  # Will be filtered from the source data
+  bounds: ["LOW", "MID", "HIGH", "MAX", "MIN"]

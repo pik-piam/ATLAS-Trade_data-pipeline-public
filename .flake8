@@ -1,0 +1,13 @@
+[flake8]
+# black's own line-length target is 100 (see pyproject.toml [tool.black]) and still governs all
+# *code* formatting. This is set higher (120) only because many pre-existing long lines are prose
+# (comments, docstrings, print/f-string messages) that black deliberately never rewraps, and
+# hand-wrapping ~126 of them individually wasn't worth the edit risk versus the value gained.
+max-line-length = 120
+# E203/W503: conflict with black's formatting choices.
+# E402: this codebase's documented pattern is sys.path setup immediately before
+# `from src import utils` / `from config import definitions`, at the top of most
+# src/pre_processing/*.py and scripts/*.py files - see docs/code_structure.md. That's
+# necessarily "an import not at the very top of the file" by flake8's definition.
+extend-ignore = E203, W503, E402
+exclude = .venv,.pixi,.snakemake,.git,build,dist,*.egg-info

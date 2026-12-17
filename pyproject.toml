@@ -1,0 +1,105 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ATLAS-Trade_data-pipeline"
+version = "0.0.1"
+description = "This package includes data processing for the ATLAS-Trade model."
+readme = "README.md"
+requires-python = ">=3.11,<3.13"
+license = {file = "LICENSE"}
+authors = [
+  {name = "Philip Horster"},
+  {name = "Xiurong Hu"},
+]
+keywords = ["python", "trade", "energy", "commodities", "climate neutrality", "green value chains", "economics", "modeling"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Developers",
+  "Programming Language :: Python :: 3",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: OS Independent",
+]
+
+# dependencies: Install these when a user installs your package
+dependencies = [
+  "cet-units @ git+https://github.com/PhilippVerpoort/cet-units.git@v0.2.0",
+  "numpy>=2.4.2",
+  "openpyxl>=3.1.5",
+  "pandas>=2.3.3,<3.0.0",
+  "pyarrow>=23.0.1",
+  "pycountry>=24.6.1",
+  "pyyaml>=6.0",
+  "scipy>=1.14",
+  "snakemake>=9.18.2",
+]
+
+[project.urls]
+"Homepage" = "https://github.com/pik-piam/ATLAS-Trade_data-pipeline-public"
+"Bug Tracker" = "https://github.com/pik-piam/ATLAS-Trade_data-pipeline-public/issues"
+
+[tool.black]
+line-length = 100
+target-version = ["py311"]
+
+[tool.isort]
+profile = "black"
+line_length = 100
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[dependency-groups]
+docs = [
+    "mkdocs>=1.6.1",
+    "mkdocs-material>=9.7.1",
+    "mkdocstrings>=0.24.0",
+    "mkdocstrings-python>=1.8.0",
+]
+
+dev = [
+    "pytest",
+    "black",
+    "flake8"
+]
+
+[tool.pixi.workspace]
+channels = ["conda-forge"]
+platforms = ["win-64", "linux-64"]
+
+[tool.pixi.dependencies]
+python = "3.11.*"
+
+[tool.pixi.pypi-dependencies]
+ATLAS-Trade_data-pipeline = { path = ".", editable = true }
+
+[tool.pixi.environments]
+default = { solve-group = "default" }
+dev = { features = ["dev"], solve-group = "default" }
+docs = { features = ["docs"], solve-group = "default" }
+
+[tool.pixi.tasks]
+# All invoked as `python -m snakemake` (not the `snakemake` console-script exe) since the
+# pip-generated exe launcher can get blocked by AV/EDR "Access is denied" errors on some
+# Windows machines right after install -- same issue as the docs tasks below.
+
+# Dry run: show what would execute without running anything
+dry-run = "python -m snakemake --dry-run"
+
+# Run the full workflow.
+# --resources network_io=2 caps concurrent reads of raw files off a network share (see rules
+# tagged `resources: network_io=1` in Snakefile) to avoid saturating shared bandwidth when many
+# large-file jobs (BACI, OECD bulk, UNCTAD transport, etc.) are scheduled at once.
+run = "python -m snakemake --cores all --resources network_io=2"
+
+# Workflow graphs (require Graphviz `dot` on PATH)
+dag = "python -m snakemake --dag | dot -Tpng > workflow_dag.png"
+rulegraph = "python -m snakemake --rulegraph | dot -Tpng > workflow_rules.png"
+
+[tool.pixi.feature.docs.tasks]
+# Invoked as a Python module (not the `mkdocs` console-script exe) since the
+# pip-generated exe launcher can get blocked by AV/EDR "Access is denied" errors
+# on some Windows machines right after install.
+docs-serve = "python -m mkdocs serve"
+docs-build = "python -m mkdocs build"
